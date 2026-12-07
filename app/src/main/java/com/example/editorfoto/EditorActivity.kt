@@ -541,16 +541,24 @@ class EditorActivity : AppCompatActivity() {
         layerPanel.removeAllViews()
         val head = hbox()
         head.addView(label("Layer", 16f).also { it.setTypeface(null, Typeface.BOLD) })
-        head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        addChip(head, actionBtn(Ic.PLUS, "Tambah") {
+        val chips = hbox()
+        chips.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        addChip(chips, actionBtn(Ic.PLUS, "Tambah") {
             menuSheet("Tambah", listOf("Layer", "Folder")) { i -> if (i == 0) cv.addLayer() else cv.addFolder() }
         })
-        addChip(head, actionBtn(Ic.COPY, "Duplikat") { cv.duplicateActive() })
-        addChip(head, actionBtn(Ic.MOVE, "Pindahkan") { cv.beginLayerMove() })
-        addChip(head, actionBtn(Ic.TRASH, "Hapus") { cv.deleteActiveLayer() })
+        addChip(chips, actionBtn(Ic.COPY, "Duplikat") { cv.duplicateActive() })
+        addChip(chips, actionBtn(Ic.MERGE, "Gabung") { cv.mergeActive() })
+        addChip(chips, actionBtn(Ic.MOVE, "Pindahkan") { cv.beginLayerMove() })
+        addChip(chips, actionBtn(Ic.TRASH, "Hapus") { cv.deleteActiveLayer() })
+        // dibungkus HorizontalScrollView agar lima tombol tetap muat di layar sempit
+        val chipScroll = HorizontalScrollView(this)
+        chipScroll.isHorizontalScrollBarEnabled = false
+        chipScroll.isFillViewport = true
+        chipScroll.addView(chips, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        head.addView(chipScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         layerPanel.addView(head)
         layerPanel.addView(labeled("Kanvas", palette(false, project.bg) { c -> cv.setBg(c) }))
-        layerPanel.addView(hint("Geser ≡ naik/turun untuk mengurutkan, ke kanan masuk folder, ke kiri keluar folder"))
+        layerPanel.addView(hint("Geser ≡ naik/turun untuk mengurutkan, ke kanan masuk folder, ke kiri keluar folder. Ketuk mata untuk sembunyikan/tampilkan layer"))
 
         val sv = ScrollView(this)
         val col = LinearLayout(this)
@@ -560,18 +568,22 @@ class EditorActivity : AppCompatActivity() {
         val rowH = dp(47)
         for (l in rows) {
             val active = project.layers.indexOf(l) == project.active
+            val shown = project.isShown(l)
             val rowV = LinearLayout(this)
             rowV.gravity = Gravity.CENTER_VERTICAL
             rowV.setPadding(dp(10 + project.depth(l) * 18), 0, 0, 0)
             rowV.background = rounded(if (active) C_ACCENT_BG else C_PANEL2, 12f, if (active) ACCENT_COLOR else C_BORDER, 1f)
             val txtCol = if (active) Color.WHITE else Color.parseColor("#D8DEE9")
             if (l.folder) {
-                rowV.addView(IconView(this, Ic.FOLDER, ACCENT_COLOR), LinearLayout.LayoutParams(dp(20), dp(20)).also { it.rightMargin = dp(8) })
+                val fic = IconView(this, Ic.FOLDER, ACCENT_COLOR)
+                fic.alpha = if (shown) 1f else 0.45f
+                rowV.addView(fic, LinearLayout.LayoutParams(dp(20), dp(20)).also { it.rightMargin = dp(8) })
             }
             val name = label(l.name, 14f, txtCol)
             name.gravity = Gravity.CENTER_VERTICAL
             name.maxLines = 1
             name.ellipsize = TextUtils.TruncateAt.END
+            name.alpha = if (shown) 1f else 0.45f
             rowV.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             if (l.folder) {
                 val tri = IconView(this, if (l.open) Ic.TRI_DOWN else Ic.TRI_RIGHT, Color.WHITE)
@@ -582,6 +594,12 @@ class EditorActivity : AppCompatActivity() {
             val handle = label("≡", 26f, txtCol)
             handle.gravity = Gravity.CENTER
             rowV.addView(handle, LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.MATCH_PARENT))
+            // mata di ujung kanan: ketuk untuk sembunyikan / tampilkan layer beserta isinya
+            val eye = IconView(this, if (l.visible) Ic.EYE else Ic.EYE_OFF, if (l.visible) txtCol else Color.parseColor("#7C8594"))
+            eye.setPadding(dp(11), dp(11), dp(11), dp(11))
+            eye.alpha = if (shown) 1f else 0.55f
+            eye.setOnClickListener { cv.toggleVisible(l) }
+            rowV.addView(eye, LinearLayout.LayoutParams(dp(46), ViewGroup.LayoutParams.MATCH_PARENT))
             rowV.setOnClickListener { cv.setActiveLayer(project.layers.indexOf(l)) }
 
             var startX = 0f

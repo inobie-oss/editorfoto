@@ -17,3 +17,12 @@ Catatan: kode belum sempat dikompilasi di lingkungan ini (tidak ada Kotlin/Andro
 8. Import font: tool Teks (atau teks terpilih) > tombol "Font: ..." > "+ Import font". Pilih file .ttf/.otf dari file manager, atau .zip langsung dari dafont (semua .ttf/.otf di dalamnya ikut diimport). Font disimpan di aplikasi, dipakai per teks, ikut tersimpan di proyek dan export video.
 
 9. Palet warna (Brush, Cat, Shape, Teks, Garis vektor, dan warna isi/garis/outline objek terpilih): tombol + membuka pemilih warna lengkap (slider warna/kepekatan/kecerahan + kode hex). "Simpan ke palet" menyimpan warna ke "warna saya" (tekan lama untuk menghapus), tersedia di semua palet. Warna standar bertambah jadi 20, dan tombol pipet ada di semua palet.
+
+10. Mata layer: ikon mata di ujung kanan tiap baris layer/folder. Ketuk = layer (beserta bitmap, shape, dan teks di dalamnya) hilang dari kanvas; ketuk lagi = muncul kembali. Pada folder, semua isinya ikut hilang/muncul (mata masing-masing layer di dalamnya tetap diingat). Layer tersembunyi tidak ikut thumbnail, export video/gambar, ember cat, dan tidak bisa dipilih/digambar (muncul pesan). Status mata tersimpan di proyek dan bisa di-undo.
+
+11. Gabungkan layer: tombol "Gabung" di panel Layer (baris tombol bisa digeser ke samping di layar sempit).
+   - Layer aktif = layer biasa: digabung ke layer tepat di bawahnya (nama layer bawah dipakai).
+   - Layer aktif = folder: semua layer di dalam folder digabung jadi satu layer bernama folder tersebut.
+   Syarat: layer yang digabung harus terlihat (mata terbuka). Shape/teks ikut digambar ke bitmap hasil gabungan (keyframe-nya hilang, seperti "Gabung shape"). Bisa di-undo.
+
+Catatan: seperti sebelumnya, kode belum dikompilasi di lingkungan ini; kirim pesan error dari GitHub Actions jika ada.

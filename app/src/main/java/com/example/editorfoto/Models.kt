@@ -83,6 +83,7 @@ class Layer(
 ) {
     var parent: Layer? = null
     var open: Boolean = true
+    var visible: Boolean = true   // ikon mata: false = layer (dan isinya) disembunyikan
 }
 
 // potongan isi layer yang sedang "melayang" (dipindah / dibesarkan)
@@ -115,6 +116,19 @@ class Project(val id: String, var name: String, val w: Int, val h: Int) {
         var p = l.parent
         while (p != null && d < 50) { d++; p = p.parent }
         return d
+    }
+
+    // layer benar-benar tampil di kanvas: matanya terbuka dan semua folder induknya juga terbuka
+    fun isShown(l: Layer): Boolean {
+        if (!l.visible) return false
+        var p = l.parent
+        var n = 0
+        while (p != null && n < 50) {
+            if (!p.visible) return false
+            p = p.parent
+            n++
+        }
+        return true
     }
 
     fun isVisibleRow(l: Layer): Boolean {
@@ -362,7 +376,7 @@ object Gfx {
         val dst = RectF(0f, 0f, p.w * scale, p.h * scale)
         val fl = p.floating
         for (l in p.layers) {
-            if (l.folder) continue
+            if (l.folder || !p.isShown(l)) continue
             c.drawBitmap(l.bmp, null, dst, bp)
             var fm: Matrix? = null
             if (fl != null) {
@@ -463,6 +477,7 @@ object Store {
             lj.put("name", l.name)
             lj.put("folder", l.folder)
             lj.put("open", l.open)
+            lj.put("visible", l.visible)
             lj.put("parent", idxOf(p, l.parent))
             if (!l.folder) {
                 val fn = "layer_$i.png"
@@ -511,6 +526,7 @@ object Store {
                     if (oa != null) for (k in 0 until oa.length()) l.objs.add(objFromJson(oa.getJSONObject(k)))
                 }
                 l.open = lj.optBoolean("open", true)
+                l.visible = lj.optBoolean("visible", true)
                 p.layers.add(l)
             }
             for (i in parents.indices) {

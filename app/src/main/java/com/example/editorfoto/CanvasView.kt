@@ -11,7 +11,8 @@ import kotlin.math.min
 
 class LSnap(
     val name: String, val bmp: Bitmap, val objs: List<Obj>,
-    val folder: Boolean, val parentIdx: Int, val open: Boolean
+    val folder: Boolean, val parentIdx: Int, val open: Boolean,
+    val visible: Boolean = true
 )
 
 class Snap(val layers: List<LSnap>, val active: Int, val bg: Int)
@@ -152,6 +153,10 @@ class CanvasView(ctx: Context) : View(ctx) {
             onMessage?.invoke("Pilih layer dulu, bukan folder")
             return false
         }
+        if (!project.isShown(layer)) {
+            onMessage?.invoke("Layer sedang disembunyikan, ketuk ikon mata untuk menampilkan")
+            return false
+        }
         return true
     }
 
@@ -186,7 +191,7 @@ class CanvasView(ctx: Context) : View(ctx) {
         val ls = project.layers.map { l ->
             val pr = l.parent
             val pi = if (pr == null) -1 else project.layers.indexOf(pr)
-            LSnap(l.name, l.bmp, l.objs.map { o -> o.dup() }, l.folder, pi, l.open)
+            LSnap(l.name, l.bmp, l.objs.map { o -> o.dup() }, l.folder, pi, l.open, l.visible)
         }
         return Snap(ls, project.active, project.bg)
     }
@@ -218,6 +223,7 @@ class CanvasView(ctx: Context) : View(ctx) {
         for (ls in s.layers) {
             val l = Layer(ls.name, ls.bmp, ArrayList(ls.objs.map { it.dup() }), ls.folder)
             l.open = ls.open
+            l.visible = ls.visible
             project.layers.add(l)
         }
         s.layers.forEachIndexed { i, ls ->
@@ -320,6 +326,7 @@ class CanvasView(ctx: Context) : View(ctx) {
             val nb = if (l.folder) l.bmp else l.bmp.copy(Bitmap.Config.ARGB_8888, true)
             val c = Layer(if (l === a) l.name + " salin" else l.name, nb, ArrayList(l.objs.map { it.dup() }), l.folder)
             c.open = l.open
+            c.visible = l.visible
             map[l] = c
             copies.add(c)
         }
@@ -424,6 +431,84 @@ class CanvasView(ctx: Context) : View(ctx) {
         onLayersChanged?.invoke()
     }
 
+    // ikon mata: sembunyikan / tampilkan layer atau folder beserta seluruh isinya
+    fun toggleVisible(l: Layer) {
+        pushUndo()
+        l.visible = !l.visible
+        val sel = selected
+        if (sel != null && project.layers.any { x -> x.objs.contains(sel) && !project.isShown(x) }) deselect()
+        invalidate()
+        onLayersChanged?.invoke()
+    }
+
+    // ---------- gabungkan layer ----------
+    // bitmap + shape/teks beberapa layer (urut dari bawah ke atas) dijadikan satu bitmap
+    private fun flattenInto(list: List<Layer>): Bitmap {
+        val nb = blankBmp()
+        val c = Canvas(nb)
+        val bp = Paint(Paint.FILTER_BITMAP_FLAG)
+        for (l in list) {
+            c.drawBitmap(l.bmp, 0f, 0f, bp)
+            for (o in l.objs) Gfx.drawObj(c, o)
+        }
+        return nb
+    }
+
+    // tombol "Gabung": layer aktif digabung ke layer tepat di bawahnya;
+    // kalau yang aktif folder, semua layer di dalamnya digabung jadi satu layer
+    fun mergeActive() {
+        commitFloat()
+        val a = layer
+        if (a.folder) mergeFolder(a) else mergeDown(a)
+    }
+
+    private fun mergeDown(a: Layer) {
+        val below = project.layers.getOrNull(project.layers.indexOf(a) - 1)
+        if (below == null || below.folder || below.parent !== a.parent) {
+            onMessage?.invoke("Tidak ada layer tepat di bawahnya untuk digabung")
+            return
+        }
+        if (!project.isShown(a) || !project.isShown(below)) {
+            onMessage?.invoke("Layer yang disembunyikan tidak bisa digabung, tampilkan dulu")
+            return
+        }
+        pushUndo()
+        below.bmp = flattenInto(listOf(below, a))
+        below.objs.clear()
+        project.layers.remove(a)
+        project.active = project.layers.indexOf(below).coerceAtLeast(0)
+        project.normalize()
+        deselect()
+        onMessage?.invoke("Digabung ke \"" + below.name + "\"")
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
+    private fun mergeFolder(f: Layer) {
+        val kids = project.descendants(f).filter { !it.folder }
+        if (kids.isEmpty()) {
+            onMessage?.invoke("Folder ini masih kosong")
+            return
+        }
+        if (!project.isShown(f) || kids.any { !project.isShown(it) }) {
+            onMessage?.invoke("Ada layer tersembunyi di folder ini, tampilkan dulu")
+            return
+        }
+        val blk = block(f)
+        val firstIdx = blk.minOf { project.layers.indexOf(it) }
+        pushUndo()
+        val merged = Layer(f.name, flattenInto(kids))
+        merged.parent = f.parent
+        project.layers.removeAll { blk.contains(it) }
+        project.layers.add(firstIdx.coerceIn(0, project.layers.size), merged)
+        project.active = project.layers.indexOf(merged).coerceAtLeast(0)
+        project.normalize()
+        deselect()
+        onMessage?.invoke("Isi folder digabung jadi satu layer")
+        onLayersChanged?.invoke()
+        invalidate()
+    }
+
     fun setBg(c: Int) {
         pushUndo()
         project.bg = c
@@ -486,7 +571,11 @@ class CanvasView(ctx: Context) : View(ctx) {
     fun beginLayerMove() {
         commitFloat()
         val a = layer
-        val targets: List<Layer> = if (a.folder) project.descendants(a).filter { !it.folder } else listOf(a)
+        if (!project.isShown(a)) {
+            onMessage?.invoke("Layer sedang disembunyikan, ketuk ikon mata untuk menampilkan")
+            return
+        }
+        val targets: List<Layer> = if (a.folder) project.descendants(a).filter { !it.folder && project.isShown(it) } else listOf(a)
         if (targets.isEmpty()) {
             onMessage?.invoke("Folder ini masih kosong")
             return
@@ -958,6 +1047,7 @@ class CanvasView(ctx: Context) : View(ctx) {
         val tol = 12 * d / sc()
         for (li in project.layers.indices.reversed()) {
             val l = project.layers[li]
+            if (!project.isShown(l)) continue
             for (i in l.objs.indices.reversed()) {
                 val o = l.objs[i]
                 val r = Gfx.rectOf(o)
@@ -1528,7 +1618,7 @@ class CanvasView(ctx: Context) : View(ctx) {
         val comp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val cc = Canvas(comp)
         cc.drawColor(project.bg)
-        for (l in project.layers) if (!l.folder) cc.drawBitmap(l.bmp, 0f, 0f, null)
+        for (l in project.layers) if (!l.folder && project.isShown(l)) cc.drawBitmap(l.bmp, 0f, 0f, null)
         val cpx = IntArray(w * h)
         comp.getPixels(cpx, 0, w, 0, 0, w, h)
         comp.recycle()
