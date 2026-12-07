@@ -29,9 +29,10 @@ class Obj(
     var bold: Boolean = false,
     var italic: Boolean = false,
     var corner: Float = 0f,
-    val kf: TreeMap<Int, KF> = TreeMap()
+    val kf: TreeMap<Int, KF> = TreeMap(),
+    var font: String = ""      // nama file font hasil import (kosong = font bawaan)
 ) {
-    fun dup() = Obj(type, cx, cy, w, h, fill, stroke, strokeW, shadow, flip, text, textSize, bold, italic, corner, TreeMap<Int, KF>(kf))
+    fun dup() = Obj(type, cx, cy, w, h, fill, stroke, strokeW, shadow, flip, text, textSize, bold, italic, corner, TreeMap<Int, KF>(kf), font)
     fun assign(s: Obj) { cx = s.cx; cy = s.cy; w = s.w; h = s.h; textSize = s.textSize }
     fun snapKF() = KF(cx, cy, w, h, textSize)
 
@@ -182,16 +183,93 @@ class Project(val id: String, var name: String, val w: Int, val h: Int) {
     }
 }
 
+// ================= Font hasil import (.ttf / .otf) =================
+object Fonts {
+    private var dir: File? = null
+    private val cache = HashMap<String, Typeface>()
+
+    fun init(c: Context) {
+        if (dir == null) dir = File(c.filesDir, "fonts").also { it.mkdirs() }
+    }
+
+    // nama file font yang sudah diimport, urut abjad
+    fun list(): List<String> =
+        (dir?.listFiles() ?: emptyArray()).filter { it.isFile }.map { it.name }.sortedBy { it.lowercase() }
+
+    fun label(name: String) = name.substringBeforeLast('.')
+
+    fun get(name: String): Typeface? {
+        if (name.isEmpty()) return null
+        cache[name]?.let { return it }
+        val f = File(dir ?: return null, name)
+        if (!f.exists()) return null
+        return try {
+            val t = Typeface.createFromFile(f)
+            cache[name] = t
+            t
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun safeName(n: String): String {
+        val cleaned = n.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim()
+        return if (cleaned.isEmpty()) "font.ttf" else cleaned
+    }
+
+    private fun saveBytes(name: String, bytes: ByteArray): String? {
+        val d = dir ?: return null
+        val f = File(d, safeName(name))
+        f.writeBytes(bytes)
+        // pastikan file benar-benar font yang valid
+        return try {
+            Typeface.createFromFile(f)
+            cache.remove(f.name)
+            f.name
+        } catch (e: Exception) {
+            f.delete()
+            null
+        }
+    }
+
+    // terima .ttf / .otf langsung, atau .zip dari dafont (semua .ttf/.otf di dalamnya diambil).
+    // hasil: daftar nama font yang berhasil diimport
+    fun import(c: Context, uri: android.net.Uri, displayName: String): List<String> {
+        val out = ArrayList<String>()
+        val lower = displayName.lowercase()
+        val input = c.contentResolver.openInputStream(uri) ?: return out
+        input.use { ins ->
+            if (lower.endsWith(".zip")) {
+                val zin = java.util.zip.ZipInputStream(ins)
+                while (true) {
+                    val e = zin.nextEntry ?: break
+                    val n = e.name.substringAfterLast('/')
+                    val ln = n.lowercase()
+                    if (!e.isDirectory && !n.startsWith(".") && (ln.endsWith(".ttf") || ln.endsWith(".otf"))) {
+                        val bytes = zin.readBytes()
+                        saveBytes(n, bytes)?.let { out.add(it) }
+                    }
+                    zin.closeEntry()
+                }
+            } else if (lower.endsWith(".ttf") || lower.endsWith(".otf")) {
+                saveBytes(displayName, ins.readBytes())?.let { out.add(it) }
+            }
+        }
+        return out
+    }
+}
+
 // ================= Penggambar =================
 object Gfx {
     fun textPaint(o: Obj): Paint {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.textSize = o.textSize
+        val base = Fonts.get(o.font) ?: Typeface.DEFAULT
         val st = if (o.bold && o.italic) Typeface.BOLD_ITALIC
         else if (o.bold) Typeface.BOLD
         else if (o.italic) Typeface.ITALIC
         else Typeface.NORMAL
-        p.typeface = Typeface.create(Typeface.DEFAULT, st)
+        p.typeface = Typeface.create(base, st)
         return p
     }
 
@@ -462,6 +540,7 @@ object Store {
         j.put("text", o.text); j.put("ts", o.textSize.toDouble())
         j.put("b", o.bold); j.put("i", o.italic)
         j.put("cr", o.corner.toDouble())
+        j.put("font", o.font)
         val ka = JSONArray()
         for ((f, k) in o.kf) {
             val kj = JSONObject()
@@ -485,6 +564,7 @@ object Store {
         o.text = j.optString("text", ""); o.textSize = j.getDouble("ts").toFloat()
         o.bold = j.getBoolean("b"); o.italic = j.getBoolean("i")
         o.corner = j.optDouble("cr", 0.0).toFloat()
+        o.font = j.optString("font", "")
         val ka = j.optJSONArray("kf")
         if (ka != null) for (i in 0 until ka.length()) {
             val k = ka.getJSONObject(i)

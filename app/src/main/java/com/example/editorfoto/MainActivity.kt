@@ -47,6 +47,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Fonts.init(this)
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
 

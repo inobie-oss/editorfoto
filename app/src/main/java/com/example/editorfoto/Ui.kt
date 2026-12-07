@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -15,6 +18,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 
 // ---------- warna tema gelap ----------
@@ -32,8 +36,40 @@ val PALETTE = intArrayOf(
     Color.BLACK, Color.WHITE, Color.parseColor("#6B6B6B"),
     Color.parseColor("#E53935"), Color.parseColor("#FDD835"),
     Color.parseColor("#43A047"), Color.parseColor("#1E88E5"),
-    Color.parseColor("#8E24AA")
+    Color.parseColor("#8E24AA"),
+    Color.parseColor("#BDBDBD"), Color.parseColor("#FB8C00"),
+    Color.parseColor("#EC407A"), Color.parseColor("#C0CA33"),
+    Color.parseColor("#00ACC1"), Color.parseColor("#00897B"),
+    Color.parseColor("#283593"), Color.parseColor("#6D4C41"),
+    Color.parseColor("#FF8A80"), Color.parseColor("#FFE082"),
+    Color.parseColor("#A5D6A7"), Color.parseColor("#90CAF9")
 )
+
+// warna buatan sendiri (disimpan di perangkat, dipakai di semua palet)
+object CustomColors {
+    private const val KEY = "custom_colors"
+    private fun prefs(c: Context) = c.getSharedPreferences("editor_prefs", Context.MODE_PRIVATE)
+
+    fun list(c: Context): List<Int> {
+        val s = prefs(c).getString(KEY, "") ?: ""
+        return s.split(",").mapNotNull { it.trim().toIntOrNull() }
+    }
+
+    private fun save(c: Context, l: List<Int>) {
+        prefs(c).edit().putString(KEY, l.joinToString(",")).apply()
+    }
+
+    fun add(c: Context, col: Int) {
+        val l = list(c).toMutableList()
+        l.remove(col)
+        l.add(0, col)
+        save(c, l.take(30))
+    }
+
+    fun remove(c: Context, col: Int) {
+        save(c, list(c).filter { it != col })
+    }
+}
 
 fun Context.dp(v: Int): Int = TypedValue.applyDimension(
     TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
@@ -146,19 +182,23 @@ fun Context.tabBtn(ic: Ic, text: String): TabBtn {
     return tb
 }
 
-// palet warna: bulatan pertama = warna aktif; warna 0 = "tanpa warna" (tombol ✕); pipet opsional di ujung
+// palet warna: bulatan pertama = warna aktif; warna 0 = "tanpa warna" (tombol ✕).
+// urutan: warna aktif, tombol + (pemilih warna lengkap), pipet (opsional), warna saya, warna standar.
+// tekan lama warna saya untuk menghapusnya.
 fun Context.palette(withNone: Boolean, current: Int, eyedrop: (() -> Unit)? = null, onPick: (Int) -> Unit): View {
     val hs = HorizontalScrollView(this)
     hs.isHorizontalScrollBarEnabled = false
     val rowV = LinearLayout(this)
     rowV.gravity = Gravity.CENTER_VERTICAL
     rowV.setPadding(dp(2), dp(2), dp(2), dp(2))
+    var cur = current
 
     val swatch = TextView(this)
     swatch.gravity = Gravity.CENTER
     swatch.textSize = 13f
     swatch.setTextColor(Color.WHITE)
     fun paintSwatch(col: Int) {
+        cur = col
         val bg = GradientDrawable()
         bg.shape = GradientDrawable.OVAL
         bg.setColor(if (col == 0) C_PANEL2 else col)
@@ -171,8 +211,10 @@ fun Context.palette(withNone: Boolean, current: Int, eyedrop: (() -> Unit)? = nu
     slp.setMargins(dp(2), 0, dp(8), 0)
     rowV.addView(swatch, slp)
 
-    val list = if (withNone) listOf(0) + PALETTE.toList() else PALETTE.toList()
-    for (col in list) {
+    val customBox = LinearLayout(this)
+    customBox.gravity = Gravity.CENTER_VERTICAL
+
+    fun dot(col: Int, custom: Boolean): View {
         val v = TextView(this)
         v.gravity = Gravity.CENTER
         v.textSize = 12f
@@ -187,25 +229,190 @@ fun Context.palette(withNone: Boolean, current: Int, eyedrop: (() -> Unit)? = nu
             onPick(col)
             paintSwatch(col)
         }
+        if (custom) {
+            v.setOnLongClickListener {
+                CustomColors.remove(this, col)
+                customBox.removeView(v)
+                Toast.makeText(this, "Warna dihapus dari palet", Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
         val lp = LinearLayout.LayoutParams(dp(28), dp(28))
         lp.setMargins(dp(3), dp(3), dp(3), dp(3))
-        rowV.addView(v, lp)
+        v.layoutParams = lp
+        return v
     }
 
+    // tombol + : pemilih warna lengkap (hue / kepekatan / kecerahan / kode hex)
+    val plus = TextView(this)
+    plus.text = "+"
+    plus.textSize = 20f
+    plus.gravity = Gravity.CENTER
+    plus.setTextColor(Color.WHITE)
+    plus.background = rounded(C_PANEL2, 20f, ACCENT_COLOR, 1.5f)
+    plus.setOnClickListener {
+        colorDialog(if (cur == 0) Color.WHITE else cur) { col, save ->
+            onPick(col)
+            paintSwatch(col)
+            if (save) {
+                val had = CustomColors.list(this).contains(col)
+                CustomColors.add(this, col)
+                if (!had) customBox.addView(dot(col, true), 0)
+            }
+        }
+    }
+    val plp = LinearLayout.LayoutParams(dp(34), dp(34))
+    plp.setMargins(dp(3), 0, dp(3), 0)
+    rowV.addView(plus, plp)
+
     if (eyedrop != null) {
-        val div = View(this)
-        div.setBackgroundColor(C_BORDER)
-        val dlp = LinearLayout.LayoutParams(dp(1), dp(24))
-        dlp.setMargins(dp(8), 0, dp(8), 0)
-        rowV.addView(div, dlp)
         val eb = IconView(this, Ic.DROPPER, Color.WHITE)
         eb.setPadding(dp(8), dp(8), dp(8), dp(8))
         eb.background = rounded(C_PANEL2, 20f, C_BORDER, 1f)
         eb.setOnClickListener { eyedrop() }
-        rowV.addView(eb, LinearLayout.LayoutParams(dp(36), dp(36)))
+        val elp = LinearLayout.LayoutParams(dp(34), dp(34))
+        elp.setMargins(dp(3), 0, dp(3), 0)
+        rowV.addView(eb, elp)
     }
+
+    for (col in CustomColors.list(this)) customBox.addView(dot(col, true))
+    rowV.addView(customBox)
+
+    val div = View(this)
+    div.setBackgroundColor(C_BORDER)
+    val dlp = LinearLayout.LayoutParams(dp(1), dp(24))
+    dlp.setMargins(dp(8), 0, dp(8), 0)
+    rowV.addView(div, dlp)
+
+    val list = if (withNone) listOf(0) + PALETTE.toList() else PALETTE.toList()
+    for (col in list) rowV.addView(dot(col, false))
+
     hs.addView(rowV)
     return hs
+}
+
+// pemilih warna lengkap: tiga slider (warna, kepekatan, kecerahan) + kode hex.
+// onApply(warna, simpanKePalet)
+fun Context.colorDialog(initial: Int, onApply: (Int, Boolean) -> Unit) {
+    val hsv = FloatArray(3)
+    Color.colorToHSV(initial, hsv)
+    val box = LinearLayout(this)
+    box.orientation = LinearLayout.VERTICAL
+    box.addView(label("Pilih warna", 18f))
+
+    val preview = View(this)
+    val hex = EditText(this)
+    hex.setTextColor(Color.WHITE)
+    hex.setHintTextColor(C_DIM)
+    hex.hint = "RRGGBB"
+    hex.background = rounded(C_PANEL2, 12f, C_BORDER, 1f)
+    hex.setPadding(dp(12), dp(8), dp(12), dp(8))
+    hex.setSingleLine(true)
+    hex.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    hex.filters = arrayOf(InputFilter.LengthFilter(6))
+
+    fun track(colors: IntArray): GradientDrawable {
+        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors)
+        g.cornerRadius = dpf(7f)
+        g.setSize(dp(240), dp(14))
+        g.setStroke(dp(1), C_BORDER)
+        return g
+    }
+    val hueTrack = track(IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) })
+    val satTrack = track(intArrayOf(Color.WHITE, Color.RED))
+    val valTrack = track(intArrayOf(Color.BLACK, Color.RED))
+    fun bar(max: Int, tr: GradientDrawable): SeekBar {
+        val sb = SeekBar(this)
+        sb.max = max
+        sb.progressDrawable = tr
+        sb.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        return sb
+    }
+    val hueSb = bar(360, hueTrack)
+    val satSb = bar(100, satTrack)
+    val valSb = bar(100, valTrack)
+
+    var updating = false
+    fun sync(setHex: Boolean) {
+        updating = true
+        val c = Color.HSVToColor(hsv)
+        hueSb.progress = hsv[0].toInt().coerceIn(0, 360)
+        satSb.progress = (hsv[1] * 100).toInt().coerceIn(0, 100)
+        valSb.progress = (hsv[2] * 100).toInt().coerceIn(0, 100)
+        satTrack.setColors(intArrayOf(Color.HSVToColor(floatArrayOf(hsv[0], 0f, hsv[2])), Color.HSVToColor(floatArrayOf(hsv[0], 1f, hsv[2]))))
+        valTrack.setColors(intArrayOf(Color.BLACK, Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f))))
+        preview.background = rounded(c, 14f, C_BORDER, 1f)
+        if (setHex) hex.setText(String.format("%06X", c and 0xFFFFFF))
+        updating = false
+    }
+    fun listen(sb: SeekBar, apply: (Int) -> Unit) {
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                if (fromUser && !updating) {
+                    apply(p)
+                    sync(true)
+                }
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+    }
+    listen(hueSb) { hsv[0] = it.toFloat() }
+    listen(satSb) { hsv[1] = it / 100f }
+    listen(valSb) { hsv[2] = it / 100f }
+
+    hex.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+        override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) {
+            if (updating) return
+            val t = s?.toString() ?: return
+            if (t.length == 6) {
+                try {
+                    Color.colorToHSV(Color.parseColor("#" + t), hsv)
+                    sync(false)
+                } catch (e: Exception) {
+                }
+            }
+        }
+    })
+
+    val prow = hbox()
+    prow.addView(preview, LinearLayout.LayoutParams(0, dp(44), 1f))
+    val hl = label("#", 16f, C_DIM)
+    hl.setPadding(dp(12), 0, dp(4), 0)
+    prow.addView(hl)
+    prow.addView(hex, LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT))
+    val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    plp.topMargin = dp(12)
+    box.addView(prow, plp)
+
+    fun addBar(name: String, sb: SeekBar) {
+        val l = label(name, 12f, C_DIM)
+        l.setPadding(dp(2), dp(10), 0, 0)
+        box.addView(l)
+        box.addView(sb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    addBar("Warna", hueSb)
+    addBar("Kepekatan", satSb)
+    addBar("Kecerahan", valSb)
+
+    var dlg: AlertDialog? = null
+    val row = hbox()
+    row.gravity = Gravity.END
+    row.setPadding(0, dp(14), 0, 0)
+    addChip(row, chip("Batal", false) { dlg?.dismiss() })
+    addChip(row, chip("Pakai", false) {
+        dlg?.dismiss()
+        onApply(Color.HSVToColor(hsv), false)
+    })
+    addChip(row, chip("Simpan ke palet", true) {
+        dlg?.dismiss()
+        onApply(Color.HSVToColor(hsv), true)
+    })
+    box.addView(row)
+    sync(true)
+    dlg = sheet(box)
 }
 
 fun Context.labeled(text: String, content: View): View {

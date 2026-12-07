@@ -32,6 +32,7 @@ class CanvasView(ctx: Context) : View(ctx) {
         }
 
     var shapeType = OType.RECT
+    var textFont = ""          // font untuk teks baru
     var color = Color.BLACK
     var brushSize = 12f
     var eraserSize = 30f
@@ -821,7 +822,7 @@ class CanvasView(ctx: Context) : View(ctx) {
     fun addText(t: String, x: Float, y: Float) {
         if (!activeOk()) return
         pushUndo()
-        val o = Obj(OType.TEXT, x, y, 0f, 0f, fill = color, text = t)
+        val o = Obj(OType.TEXT, x, y, 0f, 0f, fill = color, text = t, font = textFont)
         layer.objs.add(o)
         selectObj(layer, o)
     }

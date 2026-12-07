@@ -1,6 +1,9 @@
 package com.example.editorfoto
 
+import android.app.Activity
 import android.content.ContentValues
+import android.content.Intent
+import android.provider.OpenableColumns
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -62,6 +65,7 @@ class EditorActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Fonts.init(this)
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
 
@@ -299,14 +303,17 @@ class EditorActivity : AppCompatActivity() {
                 }
                 Tool.SHAPE -> {
                     opt.addView(hint("Seret di kanvas untuk membuat shape, atau ketuk untuk ukuran standar"))
-                    opt.addView(palette(false, cv.color) { cv.color = it })
+                    opt.addView(palette(false, cv.color, { pickInto(false) { c -> cv.color = c } }) { cv.color = it })
                     val rm = hbox()
                     addChip(rm, chip("Gabungkan shape", false) { _ -> cv.mergeShapes() })
                     opt.addView(rm)
                 }
                 Tool.TEXT -> {
                     opt.addView(hint("Ketuk kanvas untuk menambah teks"))
-                    opt.addView(palette(false, cv.color) { cv.color = it })
+                    opt.addView(palette(false, cv.color, { pickInto(false) { c -> cv.color = c } }) { cv.color = it })
+                    val rf = hbox()
+                    addChip(rf, chip("Font: " + (if (cv.textFont.isEmpty()) "Bawaan" else Fonts.label(cv.textFont)), false) { _ -> showFontMenu() })
+                    opt.addView(rf)
                 }
                 Tool.SELECT -> buildSelectPanel()
                 else -> {}
@@ -413,8 +420,8 @@ class EditorActivity : AppCompatActivity() {
 
     private fun buildObjectPanel(o: Obj) {
         if (o.type == OType.TEXT) {
-            opt.addView(labeled("Warna", palette(false, o.fill) { c -> cv.editSelected(true) { it.fill = c } }))
-            opt.addView(labeled("Outline", palette(true, o.stroke) { c -> cv.editSelected(true) { it.stroke = c } }))
+            opt.addView(labeled("Warna", palette(false, o.fill, { pickInto(false) { c -> cv.editSelected(true) { it.fill = c } } }) { c -> cv.editSelected(true) { it.fill = c } }))
+            opt.addView(labeled("Outline", palette(true, o.stroke, { pickInto(false) { c -> cv.editSelected(true) { it.stroke = c } } }) { c -> cv.editSelected(true) { it.stroke = c } }))
             opt.addView(slider("Tebal outline", 1, 40, o.strokeW.toInt().coerceIn(1, 40), " px",
                 { cv.pushUndo() }, { v -> cv.editSelected(false) { it.strokeW = v.toFloat() } }))
             val r1 = hbox()
@@ -435,11 +442,14 @@ class EditorActivity : AppCompatActivity() {
                 showTextDialog(o.text) { t -> cv.editSelected(true) { it.text = t } }
             })
             opt.addView(r1)
+            val rf = hbox()
+            addChip(rf, chip("Font: " + (if (o.font.isEmpty()) "Bawaan" else Fonts.label(o.font)), false) { _ -> showFontMenu() })
+            opt.addView(rf)
         } else {
             if (o.type != OType.LINE) {
-                opt.addView(labeled("Isi", palette(true, o.fill) { c -> cv.editSelected(true) { it.fill = c } }))
+                opt.addView(labeled("Isi", palette(true, o.fill, { pickInto(false) { c -> cv.editSelected(true) { it.fill = c } } }) { c -> cv.editSelected(true) { it.fill = c } }))
             }
-            opt.addView(labeled("Garis", palette(o.type != OType.LINE, o.stroke) { c -> cv.editSelected(true) { it.stroke = c } }))
+            opt.addView(labeled("Garis", palette(o.type != OType.LINE, o.stroke, { pickInto(false) { c -> cv.editSelected(true) { it.stroke = c } } }) { c -> cv.editSelected(true) { it.stroke = c } }))
             opt.addView(slider("Tebal garis", 1, 60, o.strokeW.toInt().coerceIn(1, 60), " px",
                 { cv.pushUndo() }, { v -> cv.editSelected(false) { it.strokeW = v.toFloat() } }))
             if (o.type == OType.RECT) {
@@ -455,6 +465,69 @@ class EditorActivity : AppCompatActivity() {
         addChip(r2, chip("Gabung", false) { _ -> cv.mergeShapes() })
         addChip(r2, chip("Selesai", true) { _ -> cv.deselect() })
         opt.addView(r2)
+    }
+
+    // ---------- font (import .ttf dari file manager) ----------
+    private val REQ_FONT = 301
+
+    private fun showFontMenu() {
+        val fonts = Fonts.list()
+        val items = ArrayList<String>()
+        items.add("Bawaan")
+        for (f in fonts) items.add(Fonts.label(f))
+        items.add("+ Import font (.ttf / .zip)")
+        menuSheet("Pilih font", items) { i ->
+            when {
+                i == 0 -> applyFont("")
+                i == items.size - 1 -> {
+                    val it = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    it.addCategory(Intent.CATEGORY_OPENABLE)
+                    it.type = "*/*"
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(it, REQ_FONT)
+                }
+                else -> applyFont(fonts[i - 1])
+            }
+        }
+    }
+
+    private fun applyFont(name: String) {
+        val sel = cv.selected
+        if (sel != null && sel.type == OType.TEXT) cv.editSelected(true) { it.font = name }
+        else cv.textFont = name
+        buildOptions()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_FONT || resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        var name = "font.ttf"
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (i >= 0 && c.moveToFirst()) name = c.getString(i) ?: name
+            }
+        } catch (e: Exception) {
+        }
+        val ln = name.lowercase()
+        if (!(ln.endsWith(".ttf") || ln.endsWith(".otf") || ln.endsWith(".zip"))) {
+            Toast.makeText(this, "Pilih file .ttf, .otf, atau .zip dari dafont", Toast.LENGTH_LONG).show()
+            return
+        }
+        Thread {
+            val res = try { Fonts.import(this, uri, name) } catch (e: Exception) { emptyList() }
+            runOnUiThread {
+                if (res.isEmpty()) {
+                    Toast.makeText(this, "Font tidak bisa dibaca", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Font diimport: " + Fonts.label(res[0]), Toast.LENGTH_SHORT).show()
+                    applyFont(res[0])
+                    cv.invalidate()
+                }
+            }
+        }.start()
     }
 
     private fun showTextDialog(initial: String, onOk: (String) -> Unit) {

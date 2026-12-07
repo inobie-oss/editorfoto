@@ -13,3 +13,7 @@ Tampilan: tema gelap, panel membulat, ikon digambar lewat Canvas (Icons.kt), lay
 Catatan: kode belum sempat dikompilasi di lingkungan ini (tidak ada Kotlin/Android SDK). Build lewat GitHub Actions yang sudah ada; kirim pesan error jika ada.
 
 7. Gabungkan shape: tombol "Gabungkan shape" (tool Shape) dan "Gabung" (panel shape terpilih) menjadikan semua shape/teks di layer aktif satu gambar. Setelah itu Hapus > Warna > Pick warna > Hapus hanya menghapus warna yang dipilih (mis. lingkaran biru), persegi merah tetap. Bisa di-undo. Keyframe shape yang digabung hilang.
+
+8. Import font: tool Teks (atau teks terpilih) > tombol "Font: ..." > "+ Import font". Pilih file .ttf/.otf dari file manager, atau .zip langsung dari dafont (semua .ttf/.otf di dalamnya ikut diimport). Font disimpan di aplikasi, dipakai per teks, ikut tersimpan di proyek dan export video.
+
+9. Palet warna (Brush, Cat, Shape, Teks, Garis vektor, dan warna isi/garis/outline objek terpilih): tombol + membuka pemilih warna lengkap (slider warna/kepekatan/kecerahan + kode hex). "Simpan ke palet" menyimpan warna ke "warna saya" (tekan lama untuk menghapus), tersedia di semua palet. Warna standar bertambah jadi 20, dan tombol pipet ada di semua palet.
