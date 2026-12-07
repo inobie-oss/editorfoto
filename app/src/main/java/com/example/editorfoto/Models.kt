@@ -6,10 +6,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.TreeMap
-import java.util.TreeSet
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
 
-enum class Tool { BRUSH, ERASER, SHAPE, TEXT, FILL, SELECT, ANIM }
+enum class Tool { BRUSH, ERASER, SHAPE, TEXT, FILL, SELECT, ANIM, VECTOR }
 enum class OType { RECT, CIRCLE, LINE, TEXT }
 
 // keyframe satu objek: posisi, ukuran, ukuran huruf
@@ -27,11 +28,25 @@ class Obj(
     var textSize: Float = 96f,
     var bold: Boolean = false,
     var italic: Boolean = false,
+    var corner: Float = 0f,
     val kf: TreeMap<Int, KF> = TreeMap()
 ) {
-    fun dup() = Obj(type, cx, cy, w, h, fill, stroke, strokeW, shadow, flip, text, textSize, bold, italic, TreeMap<Int, KF>(kf))
+    fun dup() = Obj(type, cx, cy, w, h, fill, stroke, strokeW, shadow, flip, text, textSize, bold, italic, corner, TreeMap<Int, KF>(kf))
     fun assign(s: Obj) { cx = s.cx; cy = s.cy; w = s.w; h = s.h; textSize = s.textSize }
     fun snapKF() = KF(cx, cy, w, h, textSize)
+
+    // dipakai saat layer dipindah / dibesarkan: ubah posisi + ukuran objek dan semua keyframe-nya
+    fun xf(sx: Float, sy: Float, tx: Float, ty: Float) {
+        val k = (sx + sy) / 2f
+        cx = cx * sx + tx; cy = cy * sy + ty
+        w *= sx; h *= sy
+        textSize = max(8f, textSize * k)
+        val old = ArrayList<Pair<Int, KF>>()
+        for ((f, v) in kf) old.add(f to v)
+        for ((f, v) in old) {
+            kf[f] = KF(v.cx * sx + tx, v.cy * sy + ty, v.w * sx, v.h * sy, max(8f, v.ts * k))
+        }
+    }
     fun useKF(k: KF) { cx = k.cx; cy = k.cy; w = k.w; h = k.h; textSize = k.ts }
 
     // keadaan objek pada frame f (interpolasi linear antar keyframe)
@@ -59,7 +74,32 @@ class Obj(
     }
 }
 
-class Layer(var name: String, var bmp: Bitmap, val objs: ArrayList<Obj> = ArrayList())
+class Layer(
+    var name: String,
+    var bmp: Bitmap,
+    val objs: ArrayList<Obj> = ArrayList(),
+    val folder: Boolean = false
+) {
+    var parent: Layer? = null
+    var open: Boolean = true
+}
+
+// potongan isi layer yang sedang "melayang" (dipindah / dibesarkan)
+class FloatPart(val layer: Layer, val bmp: Bitmap, val x: Float, val y: Float)
+
+class Floating(
+    val parts: List<FloatPart>,
+    val src: RectF,
+    val o: Obj,                // kotak handle saat ini (bertipe RECT)
+    val layers: List<Layer>,
+    val xformObjs: Boolean     // true = shape/teks di dalam layer ikut dipindah
+) {
+    fun matrix(): Matrix {
+        val m = Matrix()
+        m.setRectToRect(src, Gfx.rectOf(o), Matrix.ScaleToFit.FILL)
+        return m
+    }
+}
 
 class Project(val id: String, var name: String, val w: Int, val h: Int) {
     var bg = Color.WHITE
@@ -67,7 +107,79 @@ class Project(val id: String, var name: String, val w: Int, val h: Int) {
     var active = 0
     var fps = 12
     var frames = 24
-    val keyframes = TreeSet<Int>()
+    var floating: Floating? = null
+
+    fun depth(l: Layer): Int {
+        var d = 0
+        var p = l.parent
+        while (p != null && d < 50) { d++; p = p.parent }
+        return d
+    }
+
+    fun isVisibleRow(l: Layer): Boolean {
+        var p = l.parent
+        var n = 0
+        while (p != null && n < 50) {
+            if (!p.open) return false
+            p = p.parent
+            n++
+        }
+        return true
+    }
+
+    // urutan baris di panel layer: dari atas ke bawah, anak folder yang tertutup disembunyikan
+    fun visibleRows(): List<Layer> {
+        val out = ArrayList<Layer>()
+        for (i in layers.indices.reversed()) if (isVisibleRow(layers[i])) out.add(layers[i])
+        return out
+    }
+
+    fun descendants(f: Layer): List<Layer> {
+        val out = ArrayList<Layer>()
+        for (l in layers) {
+            var p = l.parent
+            var n = 0
+            while (p != null && n < 50) {
+                if (p === f) { out.add(l); break }
+                p = p.parent
+                n++
+            }
+        }
+        return out
+    }
+
+    // anak folder selalu berada tepat di bawah folder-nya (urutan: anak dulu, header folder terakhir)
+    fun normalize() {
+        val act = layers.getOrNull(active)
+        for (l in layers) {
+            val p = l.parent
+            if (p != null && (!layers.contains(p) || !p.folder || p === l)) l.parent = null
+        }
+        for (l in layers) {
+            var p = l.parent
+            var n = 0
+            while (p != null && n < 60) {
+                if (p === l) { l.parent = null; break }
+                p = p.parent
+                n++
+            }
+        }
+        val src = ArrayList(layers)
+        val out = ArrayList<Layer>()
+        fun emit(parent: Layer?) {
+            for (l in src) {
+                if (l.parent === parent) {
+                    emit(l)
+                    out.add(l)
+                }
+            }
+        }
+        emit(null)
+        for (l in src) if (!out.contains(l)) out.add(l)
+        layers.clear()
+        layers.addAll(out)
+        active = if (act == null) 0 else layers.indexOf(act).coerceAtLeast(0)
+    }
 }
 
 // ================= Penggambar =================
@@ -97,6 +209,15 @@ object Gfx {
 
     private fun shadow(p: Paint) = p.setShadowLayer(14f, 8f, 8f, Color.argb(160, 0, 0, 0))
 
+    private fun drawShape(c: Canvas, o: Obj, r: RectF, p: Paint) {
+        if (o.type == OType.RECT) {
+            val rad = if (o.corner > 0f) o.corner * min(r.width(), r.height()) / 2f else 0f
+            if (rad > 0.5f) c.drawRoundRect(r, rad, rad, p) else c.drawRect(r, p)
+        } else {
+            c.drawOval(r, p)
+        }
+    }
+
     fun drawObj(c: Canvas, o: Obj) {
         val r = rectOf(o)
         when (o.type) {
@@ -107,7 +228,7 @@ object Gfx {
                     p.style = Paint.Style.FILL
                     p.color = o.fill
                     if (o.shadow) { shadow(p); shadowUsed = true }
-                    if (o.type == OType.RECT) c.drawRect(r, p) else c.drawOval(r, p)
+                    drawShape(c, o, r, p)
                 }
                 if (o.stroke != 0 && o.strokeW > 0) {
                     val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -116,7 +237,7 @@ object Gfx {
                     p.strokeJoin = Paint.Join.ROUND
                     p.color = o.stroke
                     if (o.shadow && !shadowUsed) shadow(p)
-                    if (o.type == OType.RECT) c.drawRect(r, p) else c.drawOval(r, p)
+                    drawShape(c, o, r, p)
                 }
             }
             OType.LINE -> {
@@ -161,10 +282,27 @@ object Gfx {
         if (withBg) c.drawColor(p.bg)
         val bp = Paint(Paint.FILTER_BITMAP_FLAG)
         val dst = RectF(0f, 0f, p.w * scale, p.h * scale)
+        val fl = p.floating
         for (l in p.layers) {
+            if (l.folder) continue
             c.drawBitmap(l.bmp, null, dst, bp)
+            var fm: Matrix? = null
+            if (fl != null) {
+                val m = fl.matrix()
+                for (part in fl.parts) {
+                    if (part.layer === l) {
+                        c.save()
+                        c.scale(scale, scale)
+                        c.concat(m)
+                        c.drawBitmap(part.bmp, part.x, part.y, bp)
+                        c.restore()
+                    }
+                }
+                if (fl.xformObjs && fl.layers.contains(l)) fm = m
+            }
             c.save()
             c.scale(scale, scale)
+            if (fm != null) c.concat(fm)
             for (o in l.objs) drawObj(c, if (frame < 0) o else o.at(frame))
             c.restore()
         }
@@ -232,24 +370,31 @@ object Store {
         m.writeText(j.toString())
     }
 
+    private fun idxOf(p: Project, l: Layer?): Int = if (l == null) -1 else p.layers.indexOf(l)
+
     fun save(c: Context, p: Project, thumb: Bitmap?) {
         val d = dir(c, p.id)
         d.mkdirs()
         val j = JSONObject()
         j.put("name", p.name); j.put("w", p.w); j.put("h", p.h); j.put("bg", p.bg)
         j.put("fps", p.fps); j.put("frames", p.frames); j.put("active", p.active)
-        j.put("keyframes", JSONArray(p.keyframes.toList()))
         val la = JSONArray()
         val keep = HashSet<String>()
         p.layers.forEachIndexed { i, l ->
-            val fn = "layer_$i.png"
-            keep.add(fn)
-            File(d, fn).outputStream().use { l.bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val lj = JSONObject()
-            lj.put("name", l.name); lj.put("file", fn)
-            val oa = JSONArray()
-            for (o in l.objs) oa.put(objToJson(o))
-            lj.put("objs", oa)
+            lj.put("name", l.name)
+            lj.put("folder", l.folder)
+            lj.put("open", l.open)
+            lj.put("parent", idxOf(p, l.parent))
+            if (!l.folder) {
+                val fn = "layer_$i.png"
+                keep.add(fn)
+                File(d, fn).outputStream().use { l.bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                lj.put("file", fn)
+                val oa = JSONArray()
+                for (o in l.objs) oa.put(objToJson(o))
+                lj.put("objs", oa)
+            }
             la.put(lj)
         }
         j.put("layers", la)
@@ -267,24 +412,40 @@ object Store {
             p.fps = j.optInt("fps", 12)
             p.frames = j.optInt("frames", 24)
             p.active = j.optInt("active", 0)
-            val ka = j.optJSONArray("keyframes")
-            if (ka != null) for (i in 0 until ka.length()) p.keyframes.add(ka.getInt(i))
             val la = j.getJSONArray("layers")
+            val parents = IntArray(la.length()) { -1 }
             for (i in 0 until la.length()) {
                 val lj = la.getJSONObject(i)
-                val opts = BitmapFactory.Options()
-                opts.inMutable = true
-                opts.inPreferredConfig = Bitmap.Config.ARGB_8888
-                val raw = BitmapFactory.decodeFile(File(d, lj.getString("file")).absolutePath, opts)
-                val bmp = if (raw == null) Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)
-                else if (raw.isMutable) raw else raw.copy(Bitmap.Config.ARGB_8888, true)
-                val l = Layer(lj.getString("name"), bmp)
-                val oa = lj.optJSONArray("objs")
-                if (oa != null) for (k in 0 until oa.length()) l.objs.add(objFromJson(oa.getJSONObject(k)))
+                parents[i] = lj.optInt("parent", -1)
+                val isFolder = lj.optBoolean("folder", false)
+                val l: Layer
+                if (isFolder) {
+                    l = Layer(lj.getString("name"), Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888), ArrayList(), true)
+                } else {
+                    val opts = BitmapFactory.Options()
+                    opts.inMutable = true
+                    opts.inPreferredConfig = Bitmap.Config.ARGB_8888
+                    val raw = BitmapFactory.decodeFile(File(d, lj.getString("file")).absolutePath, opts)
+                    val bmp = if (raw == null) Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)
+                    else if (raw.isMutable) raw else raw.copy(Bitmap.Config.ARGB_8888, true)
+                    l = Layer(lj.getString("name"), bmp)
+                    val oa = lj.optJSONArray("objs")
+                    if (oa != null) for (k in 0 until oa.length()) l.objs.add(objFromJson(oa.getJSONObject(k)))
+                }
+                l.open = lj.optBoolean("open", true)
                 p.layers.add(l)
             }
-            if (p.layers.isEmpty()) p.layers.add(Layer("Layer 1", Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)))
+            for (i in parents.indices) {
+                val pi = parents[i]
+                if (pi >= 0 && pi < p.layers.size && pi != i) p.layers[i].parent = p.layers[pi]
+            }
+            if (p.layers.none { !it.folder }) p.layers.add(0, Layer("Layer 1", Bitmap.createBitmap(p.w, p.h, Bitmap.Config.ARGB_8888)))
             p.active = p.active.coerceIn(0, p.layers.size - 1)
+            p.normalize()
+            if (p.layers[p.active].folder) {
+                val firstReal = p.layers.indexOfFirst { !it.folder }
+                if (firstReal >= 0) p.active = firstReal
+            }
             return p
         } catch (e: Exception) {
             return null
@@ -300,6 +461,7 @@ object Store {
         j.put("sh", o.shadow); j.put("fl", o.flip)
         j.put("text", o.text); j.put("ts", o.textSize.toDouble())
         j.put("b", o.bold); j.put("i", o.italic)
+        j.put("cr", o.corner.toDouble())
         val ka = JSONArray()
         for ((f, k) in o.kf) {
             val kj = JSONObject()
@@ -322,6 +484,7 @@ object Store {
         o.shadow = j.getBoolean("sh"); o.flip = j.getBoolean("fl")
         o.text = j.optString("text", ""); o.textSize = j.getDouble("ts").toFloat()
         o.bold = j.getBoolean("b"); o.italic = j.getBoolean("i")
+        o.corner = j.optDouble("cr", 0.0).toFloat()
         val ka = j.optJSONArray("kf")
         if (ka != null) for (i in 0 until ka.length()) {
             val k = ka.getJSONObject(i)

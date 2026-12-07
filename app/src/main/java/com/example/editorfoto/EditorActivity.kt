@@ -4,18 +4,23 @@ import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.*
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
@@ -26,26 +31,25 @@ class EditorActivity : AppCompatActivity() {
 
     private lateinit var project: Project
     private lateinit var cv: CanvasView
-    private lateinit var undoBtn: TextView
-    private lateinit var redoBtn: TextView
+    private lateinit var undoBtn: View
+    private lateinit var redoBtn: View
     private lateinit var optScroll: ScrollView
     private lateinit var opt: LinearLayout
     private lateinit var layerPanel: LinearLayout
     private lateinit var timeline: LinearLayout
     private lateinit var frameBox: LinearLayout
     private lateinit var frameScroll: HorizontalScrollView
-    private lateinit var playBtn: TextView
+    private lateinit var playIcon: IconView
     private lateinit var frameLabel: TextView
-    private var layerBtn: TextView? = null
-    private val toolButtons = HashMap<Tool, TextView>()
+    private var layerBtn: TabBtn? = null
+    private val toolButtons = HashMap<Tool, TabBtn>()
     private val cells = ArrayList<TextView>()
     private var layerOpen = false
     private var playing = false
     private var photoSize = 1080
     private var videoSize = 1080
     private val handler = Handler(Looper.getMainLooper())
-    private val timelineDp = 128
-    private val panelBg = Color.parseColor("#F0000000")
+    private val timelineDp = 150
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -58,8 +62,8 @@ class EditorActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
+        window.statusBarColor = C_BG
+        window.navigationBarColor = C_BG
 
         val id = intent.getStringExtra("id")
         val p = if (id != null) Store.load(this, id) else null
@@ -72,35 +76,47 @@ class EditorActivity : AppCompatActivity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(Color.WHITE)
+        root.setBackgroundColor(C_BG)
 
         // ---- bar atas ----
         val top = LinearLayout(this)
-        top.setBackgroundColor(Color.BLACK)
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(4), dp(4), dp(4), dp(4))
-        fun topBtn(text: String, onClick: () -> Unit): TextView {
-            val t = label(text, 14f)
-            t.gravity = Gravity.CENTER
-            t.setPadding(dp(14), dp(10), dp(14), dp(10))
-            t.setOnClickListener { onClick() }
-            return t
-        }
-        top.addView(topBtn("‹ Proyek") { finish() })
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        undoBtn = topBtn("↶") { cv.undo() }
-        redoBtn = topBtn("↷") { cv.redo() }
-        top.addView(undoBtn)
-        top.addView(redoBtn)
-        top.addView(topBtn("Export foto") { showExportPhoto() })
-        root.addView(top, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        top.background = rounded(C_PANEL, 30f, C_BORDER, 1f)
+        top.setPadding(dp(6), dp(6), dp(6), dp(6))
+        top.addView(circleBtn(Ic.BACK) { finish() }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val title = label(project.name, 17f)
+        title.setTypeface(null, Typeface.BOLD)
+        title.maxLines = 1
+        title.ellipsize = TextUtils.TruncateAt.END
+        title.setPadding(dp(14), 0, dp(6), 0)
+        top.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        undoBtn = circleBtn(Ic.UNDO) { cv.undo() }
+        redoBtn = circleBtn(Ic.REDO) { cv.redo() }
+        val ulp = LinearLayout.LayoutParams(dp(42), dp(42))
+        ulp.setMargins(dp(3), 0, dp(3), 0)
+        top.addView(undoBtn, ulp)
+        top.addView(redoBtn, LinearLayout.LayoutParams(dp(42), dp(42)).also { it.setMargins(dp(3), 0, dp(6), 0) })
+        val exp = LinearLayout(this)
+        exp.gravity = Gravity.CENTER
+        exp.background = rounded(ACCENT_COLOR, 30f)
+        exp.setPadding(dp(14), 0, dp(16), 0)
+        exp.addView(IconView(this, Ic.EXPORT, Color.WHITE), LinearLayout.LayoutParams(dp(22), dp(22)))
+        val et = label("Export", 15f)
+        et.setTypeface(null, Typeface.BOLD)
+        et.setPadding(dp(6), 0, 0, 0)
+        exp.addView(et)
+        exp.setOnClickListener { showExportPhoto() }
+        top.addView(exp, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)))
+        val tlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        tlp.setMargins(dp(8), dp(8), dp(8), dp(6))
+        root.addView(top, tlp)
 
         // ---- area tengah: kanvas + panel yang menumpuk di atasnya ----
         val host = FrameLayout(this)
         cv = CanvasView(this)
         cv.onHistoryChanged = { refreshHistory(); if (cv.tool == Tool.ANIM) refreshFrames(false) }
-        cv.onSelectionChanged = { refreshPanels() }
-        cv.onLayersChanged = { if (layerOpen) buildLayerPanel() }
+        cv.onSelectionChanged = { refreshPanels(); if (cv.tool == Tool.ANIM) refreshFrames(false) }
+        cv.onLayersChanged = { if (layerOpen && !cv.hasFloat()) buildLayerPanel() }
         cv.onRequestText = { x, y -> showTextDialog("") { t -> cv.addText(t, x, y) } }
         cv.onMessage = { m -> Toast.makeText(this, m, Toast.LENGTH_SHORT).show() }
         host.addView(cv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -110,16 +126,16 @@ class EditorActivity : AppCompatActivity() {
 
         opt = LinearLayout(this)
         opt.orientation = LinearLayout.VERTICAL
-        opt.setPadding(dp(8), dp(6), dp(8), dp(4))
+        opt.setPadding(dp(12), dp(10), dp(12), dp(8))
         optScroll = ScrollView(this)
-        optScroll.setBackgroundColor(panelBg)
+        optScroll.background = rounded(C_PANEL_A, 20f, C_BORDER, 1f)
         optScroll.addView(opt)
         overlay.addView(optScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         layerPanel = LinearLayout(this)
         layerPanel.orientation = LinearLayout.VERTICAL
-        layerPanel.setBackgroundColor(panelBg)
-        layerPanel.setPadding(dp(8), dp(6), dp(8), dp(6))
+        layerPanel.background = rounded(C_PANEL_A, 20f, C_BORDER, 1f)
+        layerPanel.setPadding(dp(12), dp(8), dp(12), dp(10))
         layerPanel.visibility = View.GONE
         overlay.addView(layerPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -127,48 +143,54 @@ class EditorActivity : AppCompatActivity() {
         timeline.visibility = View.GONE
         overlay.addView(timeline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(timelineDp)))
 
-        host.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        val olp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        olp.setMargins(dp(8), 0, dp(8), dp(6))
+        host.addView(overlay, olp)
         root.addView(host, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // ---- toolbar bawah (bisa digeser ke samping) ----
         val toolScroll = HorizontalScrollView(this)
-        toolScroll.setBackgroundColor(Color.BLACK)
         toolScroll.isHorizontalScrollBarEnabled = false
+        toolScroll.background = rounded(C_PANEL, 26f, C_BORDER, 1f)
         val toolRow = LinearLayout(this)
-        toolRow.setPadding(dp(4), dp(6), dp(4), dp(8))
-        fun toolBtn(t: Tool, text: String) {
-            val b = label(text, 13f)
-            b.gravity = Gravity.CENTER
-            b.setPadding(0, dp(12), 0, dp(12))
-            b.setOnClickListener { selectTool(t) }
-            toolButtons[t] = b
+        toolRow.setPadding(dp(6), dp(5), dp(6), dp(5))
+        fun addTab(tb: TabBtn) {
             val lp = LinearLayout.LayoutParams(dp(66), ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(dp(3), 0, dp(3), 0)
-            toolRow.addView(b, lp)
+            lp.setMargins(dp(2), 0, dp(2), 0)
+            toolRow.addView(tb.box, lp)
         }
-        toolBtn(Tool.BRUSH, "Brush")
-        toolBtn(Tool.ERASER, "Hapus")
-        toolBtn(Tool.SHAPE, "Shape")
-        toolBtn(Tool.TEXT, "Teks")
-        toolBtn(Tool.FILL, "Cat")
-        toolBtn(Tool.SELECT, "Pilih")
-        val lb = label("Layer", 13f)
-        lb.gravity = Gravity.CENTER
-        lb.setPadding(0, dp(12), 0, dp(12))
-        lb.setOnClickListener { toggleLayer() }
+        fun toolBtn(t: Tool, ic: Ic, text: String) {
+            val tb = tabBtn(ic, text)
+            tb.box.setOnClickListener { selectTool(t) }
+            toolButtons[t] = tb
+            addTab(tb)
+        }
+        toolBtn(Tool.BRUSH, Ic.BRUSH, "Brush")
+        toolBtn(Tool.ERASER, Ic.ERASER, "Hapus")
+        toolBtn(Tool.VECTOR, Ic.VECTOR, "Garis")
+        toolBtn(Tool.SHAPE, Ic.SHAPE, "Shape")
+        toolBtn(Tool.TEXT, Ic.TEXT, "Teks")
+        toolBtn(Tool.FILL, Ic.BUCKET, "Cat")
+        toolBtn(Tool.SELECT, Ic.SELECT, "Pilih")
+        val lb = tabBtn(Ic.LAYERS, "Layer")
+        lb.box.setOnClickListener { toggleLayer() }
         layerBtn = lb
-        val llp = LinearLayout.LayoutParams(dp(66), ViewGroup.LayoutParams.WRAP_CONTENT)
-        llp.setMargins(dp(3), 0, dp(3), 0)
-        toolRow.addView(lb, llp)
-        toolBtn(Tool.ANIM, "Animasi")
+        addTab(lb)
+        toolBtn(Tool.ANIM, Ic.ANIM, "Animasi")
         toolScroll.addView(toolRow)
-        root.addView(toolScroll, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        blp.setMargins(dp(8), dp(2), dp(8), dp(8))
+        root.addView(toolScroll, blp)
 
         setContentView(root)
 
         cv.load(project)
         applyTool(Tool.BRUSH)
         refreshHistory()
+        if (intent.getBooleanExtra("play", false)) {
+            applyTool(Tool.ANIM)
+            startPlay()
+        }
     }
 
     override fun onPause() {
@@ -179,6 +201,7 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun saveProject() {
+        cv.prepareSave()
         if (!cv.dirty) return
         try {
             Store.save(this, project, Gfx.thumb(project))
@@ -189,20 +212,13 @@ class EditorActivity : AppCompatActivity() {
     }
 
     // ---------- tools ----------
-    private fun styleTool(b: TextView, active: Boolean) {
-        b.setBackgroundColor(if (active) Color.WHITE else Color.parseColor("#222222"))
-        b.setTextColor(if (active) Color.BLACK else Color.WHITE)
-    }
-
     private fun selectTool(t: Tool) {
         if (t == Tool.SHAPE) {
-            val names = arrayOf("Persegi", "Lingkaran", "Garis")
             val types = arrayOf(OType.RECT, OType.CIRCLE, OType.LINE)
-            AlertDialog.Builder(this).setTitle("Pilih shape")
-                .setItems(names) { _, i ->
-                    cv.shapeType = types[i]
-                    applyTool(Tool.SHAPE)
-                }.show()
+            menuSheet("Pilih shape", listOf("Persegi", "Lingkaran", "Garis")) { i ->
+                cv.shapeType = types[i]
+                applyTool(Tool.SHAPE)
+            }
         } else {
             applyTool(t)
         }
@@ -212,25 +228,26 @@ class EditorActivity : AppCompatActivity() {
         stopPlay()
         cv.tool = t
         layerOpen = false
-        for ((tool, btn) in toolButtons) styleTool(btn, tool == t)
-        layerBtn?.let { styleTool(it, false) }
+        for ((tool, btn) in toolButtons) btn.style(tool == t)
+        layerBtn?.style(false)
         val anim = t == Tool.ANIM
         timeline.visibility = if (anim) View.VISIBLE else View.GONE
         // hanya timeline yang menggeser kanvas; panel lain menumpuk di atasnya
         val lp = cv.layoutParams as FrameLayout.LayoutParams
-        lp.bottomMargin = if (anim) dp(timelineDp) else 0
+        lp.bottomMargin = if (anim) dp(timelineDp + 8) else 0
         cv.layoutParams = lp
         if (anim) {
             buildFrames()
             refreshFrames(false)
         }
         refreshPanels()
+        refreshHistory()
     }
 
     private fun toggleLayer() {
         if (cv.tool == Tool.ANIM) applyTool(Tool.SELECT)
         layerOpen = !layerOpen
-        layerBtn?.let { styleTool(it, layerOpen) }
+        layerBtn?.style(layerOpen)
         refreshPanels()
     }
 
@@ -241,33 +258,44 @@ class EditorActivity : AppCompatActivity() {
 
     private fun refreshPanels() {
         val anim = cv.tool == Tool.ANIM
-        layerPanel.visibility = if (layerOpen) View.VISIBLE else View.GONE
-        optScroll.visibility = if (layerOpen || anim) View.GONE else View.VISIBLE
-        if (layerOpen) buildLayerPanel() else if (!anim) buildOptions()
+        val fl = cv.hasFloat()
+        val showLayers = layerOpen && !fl
+        layerPanel.visibility = if (showLayers) View.VISIBLE else View.GONE
+        optScroll.visibility = if (showLayers || (anim && !fl)) View.GONE else View.VISIBLE
+        if (showLayers) buildLayerPanel() else if (!anim || fl) buildOptions()
+        refreshHistory()
     }
 
     // ---------- panel opsi tool ----------
+    private fun pickInto(layerOnly: Boolean, onColor: (Int) -> Unit) {
+        cv.startPick(layerOnly) { c ->
+            onColor(c)
+            buildOptions()
+        }
+    }
+
     private fun buildOptions() {
         opt.removeAllViews()
         val lp = optScroll.layoutParams
         val sel = cv.selected
-        val objTool = cv.tool == Tool.SHAPE || cv.tool == Tool.TEXT || cv.tool == Tool.SELECT
-        if (objTool && sel != null) {
-            lp.height = dp(190)
+        val objTool = cv.tool == Tool.SHAPE || cv.tool == Tool.TEXT || (cv.tool == Tool.SELECT && !cv.lassoMode)
+        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        if (cv.hasFloat()) {
+            buildFloatPanel()
+        } else if (objTool && sel != null) {
+            lp.height = dp(215)
             buildObjectPanel(sel)
         } else {
-            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
             when (cv.tool) {
                 Tool.BRUSH -> {
-                    opt.addView(palette(false, cv.color) { cv.color = it })
+                    opt.addView(palette(false, cv.color, { pickInto(false) { c -> cv.color = c } }) { cv.color = it })
                     opt.addView(slider("Brush", 1, 100, cv.brushSize.toInt(), " px", {}, { cv.brushSize = it.toFloat() }))
                 }
-                Tool.ERASER -> {
-                    opt.addView(slider("Penghapus", 1, 200, cv.eraserSize.toInt(), " px", {}, { cv.eraserSize = it.toFloat() }))
-                }
+                Tool.ERASER -> buildEraserPanel()
+                Tool.VECTOR -> buildVectorPanel()
                 Tool.FILL -> {
-                    opt.addView(hint("Ketuk area di kanvas untuk mengisi warna"))
-                    opt.addView(palette(false, cv.color) { cv.color = it })
+                    opt.addView(hint("Ketuk area di kanvas untuk mengisi warna (dibatasi area seleksi jika ada)"))
+                    opt.addView(palette(false, cv.color, { pickInto(false) { c -> cv.color = c } }) { cv.color = it })
                 }
                 Tool.SHAPE -> {
                     opt.addView(hint("Seret di kanvas untuk membuat shape, atau ketuk untuk ukuran standar"))
@@ -277,11 +305,102 @@ class EditorActivity : AppCompatActivity() {
                     opt.addView(hint("Ketuk kanvas untuk menambah teks"))
                     opt.addView(palette(false, cv.color) { cv.color = it })
                 }
-                Tool.SELECT -> opt.addView(hint("Ketuk shape atau teks untuk memilih dan mengeditnya"))
+                Tool.SELECT -> buildSelectPanel()
                 else -> {}
             }
         }
         optScroll.layoutParams = lp
+    }
+
+    private fun modeChips(a: String, b: String, aActive: Boolean, onA: () -> Unit, onB: () -> Unit): View {
+        val r = hbox()
+        addChip(r, chip(a, aActive) { onA() })
+        addChip(r, chip(b, !aActive) { onB() })
+        return r
+    }
+
+    private fun buildSelectPanel() {
+        opt.addView(modeChips("Lasso", "Objek", cv.lassoMode, {
+            cv.lassoMode = true
+            buildOptions()
+        }, {
+            cv.lassoMode = false
+            buildOptions()
+        }))
+        if (!cv.lassoMode) {
+            opt.addView(hint("Ketuk shape atau teks untuk memilih dan mengeditnya"))
+            return
+        }
+        val has = cv.hasSelection()
+        opt.addView(hint(
+            if (!has) "Coret kanvas untuk membuat seleksi (garis putus-putus)"
+            else if (cv.selInv) "Seleksi dibalik: yang aktif area di LUAR garis"
+            else "Yang aktif area di DALAM garis putus-putus"
+        ))
+        val row = hbox()
+        row.gravity = Gravity.CENTER
+        addChip(row, actionBtn(Ic.MOVE, "Pindahkan", false, has) { cv.beginSelMove() })
+        addChip(row, actionBtn(Ic.INVERT, "Balikkan", cv.selInv, has) { cv.invertSelection() })
+        addChip(row, actionBtn(Ic.TRASH, "Hapus", false, has) { cv.deleteSelection() })
+        addChip(row, actionBtn(Ic.CLOSE, "Lepas", false, has) { cv.clearSelection() })
+        opt.addView(row)
+    }
+
+    private fun buildFloatPanel() {
+        opt.addView(hint("Seret handle untuk memindah atau membesarkan, lalu tekan Selesai"))
+        val r = hbox()
+        r.gravity = Gravity.END
+        addChip(r, chip("Selesai", true) { cv.commitFloat() })
+        opt.addView(r)
+    }
+
+    private fun buildEraserPanel() {
+        opt.addView(modeChips("Bebas", "Warna", !cv.eraseColorMode, {
+            cv.eraseColorMode = false
+            buildOptions()
+        }, {
+            cv.eraseColorMode = true
+            buildOptions()
+        }))
+        if (!cv.eraseColorMode) {
+            opt.addView(slider("Penghapus", 1, 200, cv.eraserSize.toInt(), " px", {}, { cv.eraserSize = it.toFloat() }))
+            return
+        }
+        opt.addView(hint("Pick warna di kanvas, lalu Hapus. Shape digabung ke layer saat dihapus"))
+        val r = hbox()
+        val sw = TextView(this)
+        val ec = cv.eraseColor
+        sw.background = rounded(if (ec == null) C_PANEL2 else ec, 20f, Color.WHITE, 2f)
+        sw.gravity = Gravity.CENTER
+        sw.setTextColor(Color.WHITE)
+        if (ec == null) sw.text = "?"
+        addChip(r, sw)
+        sw.layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).also { it.setMargins(dp(3), 0, dp(8), 0) }
+        addChip(r, chip("Pick warna", false) { pickInto(true) { c -> cv.eraseColor = c } })
+        addChip(r, chip("Hapus", true) { cv.eraseByColor() })
+        opt.addView(r)
+        opt.addView(slider("Toleransi", 0, 120, cv.eraseTol, "", {}, { cv.eraseTol = it }))
+    }
+
+    private fun buildVectorPanel() {
+        opt.addView(palette(false, cv.color, { pickInto(false) { c -> cv.color = c; cv.invalidate() } }) { cv.color = it; cv.invalidate() })
+        opt.addView(slider("Tebal", 1, 100, cv.brushSize.toInt(), " px", {}, { cv.brushSize = it.toFloat(); cv.invalidate() }))
+        opt.addView(hint(
+            if (cv.vecCount == 0) "Ketuk kanvas untuk titik pertama, ketuk lagi untuk menyambung garis"
+            else "${cv.vecCount} titik. Seret titik untuk menggeser, centang untuk selesai"
+        ))
+        val r = hbox()
+        r.gravity = Gravity.CENTER
+        val has = cv.vecCount > 0
+        addChip(r, actionBtn(Ic.CLOSEPATH, "Tutup", cv.vecClosed, cv.vecCount >= 3) {
+            cv.vecClosed = !cv.vecClosed
+            cv.invalidate()
+            buildOptions()
+        })
+        addChip(r, actionBtn(Ic.TRASH, "Hapus titik", false, has) { cv.vecDeleteSel() })
+        addChip(r, actionBtn(Ic.CLOSE, "Batal", false, has) { cv.vecClear() })
+        addChip(r, actionBtn(Ic.CHECK, "Selesai", has, has) { cv.commitVector() })
+        opt.addView(r)
     }
 
     private fun shadowChip(o: Obj): TextView = chip("Bayangan", o.shadow) { t ->
@@ -320,6 +439,10 @@ class EditorActivity : AppCompatActivity() {
             opt.addView(labeled("Garis", palette(o.type != OType.LINE, o.stroke) { c -> cv.editSelected(true) { it.stroke = c } }))
             opt.addView(slider("Tebal garis", 1, 60, o.strokeW.toInt().coerceIn(1, 60), " px",
                 { cv.pushUndo() }, { v -> cv.editSelected(false) { it.strokeW = v.toFloat() } }))
+            if (o.type == OType.RECT) {
+                opt.addView(slider("Radius", 0, 100, (o.corner * 100f).toInt().coerceIn(0, 100), "%",
+                    { cv.pushUndo() }, { v -> cv.editSelected(false) { it.corner = v / 100f } }))
+            }
             val r1 = hbox()
             addChip(r1, shadowChip(o))
             opt.addView(r1)
@@ -331,69 +454,83 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun showTextDialog(initial: String, onOk: (String) -> Unit) {
-        val input = EditText(this)
-        input.hint = "Ketik teks"
-        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        input.setText(initial)
-        input.setSelection(input.text.length)
-        AlertDialog.Builder(this).setTitle("Teks").setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                val t = input.text.toString()
-                if (t.isNotBlank()) onOk(t)
-            }
-            .setNegativeButton("Batal", null).show()
+        inputSheet("Teks", initial, "Ketik teks", true) { t ->
+            if (t.isNotBlank()) onOk(t)
+        }
     }
 
     // ---------- panel layer ----------
     private fun buildLayerPanel() {
         layerPanel.removeAllViews()
         val head = hbox()
-        head.addView(label("Layer", 16f))
+        head.addView(label("Layer", 16f).also { it.setTypeface(null, Typeface.BOLD) })
         head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        addChip(head, chip("+", false) { _ -> cv.addLayer() })
-        addChip(head, chip("Hapus", false) { _ -> cv.deleteActiveLayer() })
+        addChip(head, actionBtn(Ic.PLUS, "Tambah") {
+            menuSheet("Tambah", listOf("Layer", "Folder")) { i -> if (i == 0) cv.addLayer() else cv.addFolder() }
+        })
+        addChip(head, actionBtn(Ic.COPY, "Duplikat") { cv.duplicateActive() })
+        addChip(head, actionBtn(Ic.MOVE, "Pindahkan") { cv.beginLayerMove() })
+        addChip(head, actionBtn(Ic.TRASH, "Hapus") { cv.deleteActiveLayer() })
         layerPanel.addView(head)
         layerPanel.addView(labeled("Kanvas", palette(false, project.bg) { c -> cv.setBg(c) }))
+        layerPanel.addView(hint("Geser ≡ naik/turun untuk mengurutkan, ke kanan masuk folder, ke kiri keluar folder"))
 
         val sv = ScrollView(this)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         sv.addView(col)
-        val layers = project.layers
+        val rows = project.visibleRows()
         val rowH = dp(47)
-        for (li in layers.indices.reversed()) {
-            val l = layers[li]
-            val active = li == project.active
+        for (l in rows) {
+            val active = project.layers.indexOf(l) == project.active
             val rowV = LinearLayout(this)
             rowV.gravity = Gravity.CENTER_VERTICAL
-            rowV.setPadding(dp(12), 0, 0, 0)
-            rowV.setBackgroundColor(if (active) Color.WHITE else Color.parseColor("#2A2A2A"))
-            val name = label(l.name, 14f, if (active) Color.BLACK else Color.WHITE)
+            rowV.setPadding(dp(10 + project.depth(l) * 18), 0, 0, 0)
+            rowV.background = rounded(if (active) C_ACCENT_BG else C_PANEL2, 12f, if (active) ACCENT_COLOR else C_BORDER, 1f)
+            val txtCol = if (active) Color.WHITE else Color.parseColor("#D8DEE9")
+            if (l.folder) {
+                rowV.addView(IconView(this, Ic.FOLDER, ACCENT_COLOR), LinearLayout.LayoutParams(dp(20), dp(20)).also { it.rightMargin = dp(8) })
+            }
+            val name = label(l.name, 14f, txtCol)
             name.gravity = Gravity.CENTER_VERTICAL
+            name.maxLines = 1
+            name.ellipsize = TextUtils.TruncateAt.END
             rowV.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-            val handle = label("≡", 26f, if (active) Color.BLACK else Color.WHITE)
+            if (l.folder) {
+                val tri = IconView(this, if (l.open) Ic.TRI_DOWN else Ic.TRI_RIGHT, Color.WHITE)
+                tri.setPadding(dp(6), dp(6), dp(6), dp(6))
+                tri.setOnClickListener { cv.toggleOpen(l) }
+                rowV.addView(tri, LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+            val handle = label("≡", 26f, txtCol)
             handle.gravity = Gravity.CENTER
-            rowV.addView(handle, LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.MATCH_PARENT))
-            rowV.setOnClickListener { cv.setActiveLayer(li) }
+            rowV.addView(handle, LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.MATCH_PARENT))
+            rowV.setOnClickListener { cv.setActiveLayer(project.layers.indexOf(l)) }
 
-            var startRaw = 0f
+            var startX = 0f
+            var startY = 0f
             handle.setOnTouchListener { v, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        startRaw = ev.rawY
+                        startX = ev.rawX
+                        startY = ev.rawY
                         v.parent.requestDisallowInterceptTouchEvent(true)
                         sv.requestDisallowInterceptTouchEvent(true)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        rowV.translationY = ev.rawY - startRaw
+                        rowV.translationY = ev.rawY - startY
+                        rowV.translationX = (ev.rawX - startX).coerceIn(-dp(60).toFloat(), dp(60).toFloat())
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         rowV.translationY = 0f
+                        rowV.translationX = 0f
                         if (ev.actionMasked == MotionEvent.ACTION_UP) {
-                            val shift = Math.round((ev.rawY - startRaw) / rowH)
-                            if (shift != 0) cv.moveLayer(li, (li - shift).coerceIn(0, layers.size - 1))
+                            val shift = Math.round((ev.rawY - startY) / rowH)
+                            val dx = ev.rawX - startX
+                            val dir = if (dx > dp(40)) 1 else if (dx < -dp(40)) -1 else 0
+                            cv.moveRow(l, shift, dir)
                         }
                         true
                     }
@@ -404,76 +541,104 @@ class EditorActivity : AppCompatActivity() {
             lp.setMargins(0, dp(3), 0, 0)
             col.addView(rowV, lp)
         }
-        layerPanel.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(140)))
+        layerPanel.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)))
     }
 
     // ---------- timeline animasi ----------
     private fun buildTimeline() {
         timeline = LinearLayout(this)
         timeline.orientation = LinearLayout.VERTICAL
-        timeline.setBackgroundColor(panelBg)
-        timeline.setPadding(dp(8), dp(6), dp(8), dp(6))
+        timeline.background = rounded(C_PANEL_A, 20f, C_BORDER, 1f)
+        timeline.setPadding(dp(10), dp(8), dp(10), dp(8))
 
-        val controls = hbox()
-        playBtn = chip("▶", false) { _ -> if (playing) stopPlay() else startPlay() }
-        addChip(controls, playBtn)
-        addChip(controls, chip("◆ Keyframe", false) { _ ->
-            cv.toggleKeyframe()
-            refreshFrames(false)
-        })
-        addChip(controls, chip("⚙", false) { _ -> showSettings() })
-        addChip(controls, chip("Export video", true) { _ -> showExportVideo() })
+        val controls = LinearLayout(this)
+        controls.gravity = Gravity.CENTER_VERTICAL
+        playIcon = IconView(this, Ic.PLAY, ACCENT_COLOR)
+        playIcon.setPadding(dp(12), dp(12), dp(12), dp(12))
+        playIcon.background = rounded(C_PANEL2, 40f, C_BORDER, 1f)
+        playIcon.setOnClickListener { if (playing) stopPlay() else startPlay() }
+        controls.addView(playIcon, LinearLayout.LayoutParams(dp(46), dp(46)))
+        frameLabel = label("", 13f, Color.parseColor("#C8CFDB"))
+        frameLabel.setPadding(dp(12), 0, 0, 0)
+        controls.addView(frameLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addChip(controls, actionBtn(Ic.GEAR, "Pengaturan") { showSettings() })
+        val ev = LinearLayout(this)
+        ev.gravity = Gravity.CENTER
+        ev.background = rounded(ACCENT_COLOR, 14f)
+        ev.setPadding(dp(12), dp(8), dp(12), dp(8))
+        ev.orientation = LinearLayout.VERTICAL
+        ev.addView(IconView(this, Ic.EXPORT, Color.WHITE), LinearLayout.LayoutParams(dp(20), dp(20)))
+        ev.addView(label("Export Video", 10.5f))
+        ev.setOnClickListener { showExportVideo() }
+        addChip(controls, ev)
         timeline.addView(controls)
 
-        frameLabel = label("", 12f, Color.parseColor("#BBBBBB"))
-        frameLabel.setPadding(dp(4), dp(2), 0, dp(4))
-        timeline.addView(frameLabel)
-
+        val second = LinearLayout(this)
+        second.gravity = Gravity.CENTER_VERTICAL
         frameScroll = HorizontalScrollView(this)
         frameScroll.isHorizontalScrollBarEnabled = false
         frameBox = LinearLayout(this)
         frameScroll.addView(frameBox)
-        timeline.addView(frameScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        second.addView(frameScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val kf = LinearLayout(this)
+        kf.orientation = LinearLayout.VERTICAL
+        kf.gravity = Gravity.CENTER
+        kf.background = rounded(C_PANEL2, 14f, C_BORDER, 1f)
+        kf.setPadding(dp(10), dp(6), dp(10), dp(5))
+        kf.addView(IconView(this, Ic.DIAMOND, ACCENT_COLOR), LinearLayout.LayoutParams(dp(22), dp(22)))
+        kf.addView(label("keyframe", 10.5f))
+        kf.setOnClickListener {
+            cv.toggleKeyframe()
+            refreshFrames(false)
+        }
+        val klp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        klp.leftMargin = dp(8)
+        second.addView(kf, klp)
+        val slp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        slp.topMargin = dp(8)
+        timeline.addView(second, slp)
     }
 
     private fun buildFrames() {
         frameBox.removeAllViews()
         cells.clear()
         for (f in 1..project.frames) {
-            val c = label("$f", 13f)
+            val c = label("$f", 16f)
+            c.setTypeface(null, Typeface.BOLD)
             c.gravity = Gravity.CENTER
             c.setOnClickListener {
                 cv.setFrame(f)
                 refreshFrames(false)
             }
-            val lp = LinearLayout.LayoutParams(dp(44), dp(44))
+            val lp = LinearLayout.LayoutParams(dp(46), dp(50))
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             frameBox.addView(c, lp)
             cells.add(c)
         }
     }
 
+    // frame berwarna biru = keyframe milik objek yang sedang dipilih
     private fun refreshFrames(scroll: Boolean) {
         val cur = cv.currentFrame
+        val keys = cv.selectedKeys()
         for ((i, c) in cells.withIndex()) {
             val f = i + 1
-            val key = project.keyframes.contains(f)
+            val key = keys.contains(f)
             val isCur = f == cur
-            val bg = GradientDrawable()
-            bg.cornerRadius = dp(6).toFloat()
-            bg.setColor(if (key) ACCENT_COLOR else if (isCur) Color.WHITE else Color.parseColor("#2A2A2A"))
-            bg.setStroke(dp(2), if (isCur) Color.WHITE else Color.TRANSPARENT)
-            c.background = bg
-            c.setTextColor(if (isCur && !key) Color.BLACK else Color.WHITE)
+            c.background = rounded(
+                if (key) ACCENT_COLOR else C_PANEL2, 12f,
+                if (isCur) Color.WHITE else C_BORDER, if (isCur) 2f else 1f
+            )
+            c.setTextColor(Color.WHITE)
         }
-        frameLabel.text = "Frame $cur / ${project.frames}  •  ${project.fps} fps"
-        if (scroll) frameScroll.scrollTo(max(0, (cur - 1) * dp(48) - frameScroll.width / 2 + dp(24)), 0)
+        frameLabel.text = "frame ${project.frames}  |  fps ${project.fps}\nposisi $cur"
+        if (scroll) frameScroll.scrollTo(max(0, (cur - 1) * dp(50) - frameScroll.width / 2 + dp(25)), 0)
     }
 
     private fun startPlay() {
         playing = true
         cv.locked = true
-        playBtn.text = "⏸"
+        playIcon.set(Ic.PAUSE, ACCENT_COLOR)
         handler.post(ticker)
     }
 
@@ -482,14 +647,14 @@ class EditorActivity : AppCompatActivity() {
         playing = false
         cv.locked = false
         handler.removeCallbacks(ticker)
-        playBtn.text = "▶"
+        playIcon.set(Ic.PLAY, ACCENT_COLOR)
     }
 
     private fun showSettings() {
         stopPlay()
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
-        box.addView(label("Pengaturan animasi", 16f))
+        box.addView(label("Pengaturan animasi", 18f))
         box.addView(slider("FPS", 1, 60, project.fps, " fps", {}, { v -> project.fps = v; cv.dirty = true }))
         box.addView(slider("Jumlah frame", 1, 240, project.frames, "", {}, { v -> project.frames = v; cv.dirty = true }))
         val d = sheet(box)
@@ -520,7 +685,7 @@ class EditorActivity : AppCompatActivity() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.addView(label("Export foto", 18f))
-        box.addView(label("Ukuran", 12f, Color.parseColor("#BBBBBB")))
+        box.addView(label("Ukuran", 12f, C_DIM))
         box.addView(sizeChooser(photoSize) { photoSize = it })
         var dlg: AlertDialog? = null
         val r = hbox()
@@ -533,6 +698,7 @@ class EditorActivity : AppCompatActivity() {
 
     private fun exportPhoto(transparent: Boolean) {
         try {
+            cv.prepareSave()
             val sc = photoSize / min(project.w, project.h).toFloat()
             val b = Bitmap.createBitmap(
                 max(1, (project.w * sc).toInt()), max(1, (project.h * sc).toInt()), Bitmap.Config.ARGB_8888
@@ -556,11 +722,10 @@ class EditorActivity : AppCompatActivity() {
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
         box.addView(label("Export video", 18f))
-        box.addView(label("Resolusi", 12f, Color.parseColor("#BBBBBB")))
+        box.addView(label("Resolusi", 12f, C_DIM))
         box.addView(sizeChooser(videoSize) { videoSize = it })
         var dlg: AlertDialog? = null
         val save = chip("Simpan ke perangkat", true) { _ -> dlg?.dismiss(); exportVideo() }
-        save.gravity = Gravity.CENTER
         save.setPadding(dp(14), dp(14), dp(14), dp(14))
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.topMargin = dp(14)
@@ -569,6 +734,7 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun exportVideo() {
+        cv.prepareSave()
         val p = project
         val size = videoSize
         val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)

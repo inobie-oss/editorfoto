@@ -13,6 +13,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.ViewOutlineProvider
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import kotlin.math.max
@@ -24,7 +27,7 @@ class RatioBox(ctx: Context, private val rw: Int, private val rh: Int) : View(ct
     override fun onDraw(c: Canvas) {
         p.style = Paint.Style.STROKE
         p.strokeWidth = 3f * resources.displayMetrics.density
-        p.color = Color.WHITE
+        p.color = ACCENT_COLOR
         val box = min(width, height) * 0.9f
         val k = box / max(rw, rh)
         val w = rw * k
@@ -38,46 +41,93 @@ class RatioBox(ctx: Context, private val rw: Int, private val rh: Int) : View(ct
 class MainActivity : AppCompatActivity() {
 
     private lateinit var list: LinearLayout
+    private lateinit var search: EditText
     private val REQ_PICK = 201
+    private var query = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
+        window.statusBarColor = C_BG
+        window.navigationBarColor = C_BG
 
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.WHITE)
+        root.setBackgroundColor(C_BG)
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        val bar = label("Proyek Saya", 20f)
+
+        // judul + ikon cari
+        val header = LinearLayout(this)
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(20), dp(26), dp(20), dp(10))
+        val bar = label("Proyek Saya", 30f)
         bar.setTypeface(null, Typeface.BOLD)
-        bar.setBackgroundColor(Color.BLACK)
-        bar.setPadding(dp(18), dp(14), dp(18), dp(14))
-        col.addView(bar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        header.addView(bar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sIcon = IconView(this, Ic.SEARCH, Color.WHITE)
+        sIcon.setPadding(dp(6), dp(6), dp(6), dp(6))
+        header.addView(sIcon, LinearLayout.LayoutParams(dp(40), dp(40)))
+        col.addView(header, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+        // kolom pencarian
+        val sbox = LinearLayout(this)
+        sbox.gravity = Gravity.CENTER_VERTICAL
+        sbox.background = rounded(C_PANEL, 30f, C_BORDER, 1f)
+        sbox.setPadding(dp(16), 0, dp(16), 0)
+        sbox.addView(IconView(this, Ic.SEARCH, C_DIM), LinearLayout.LayoutParams(dp(22), dp(22)))
+        search = EditText(this)
+        search.hint = "Cari proyek ..."
+        search.setHintTextColor(C_DIM)
+        search.setTextColor(Color.WHITE)
+        search.textSize = 15f
+        search.background = null
+        search.setSingleLine(true)
+        search.setPadding(dp(12), dp(14), 0, dp(14))
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                query = s?.toString()?.trim() ?: ""
+                refresh()
+            }
+        })
+        sbox.addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sblp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        sblp.setMargins(dp(16), 0, dp(16), dp(8))
+        col.addView(sbox, sblp)
+        sIcon.setOnClickListener { search.requestFocus() }
 
         val sv = ScrollView(this)
         list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
-        list.setPadding(dp(10), dp(10), dp(10), dp(100))
+        list.setPadding(dp(10), dp(8), dp(10), dp(190))
         sv.addView(list)
         col.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val fab = TextView(this)
-        fab.text = "+"
-        fab.textSize = 32f
-        fab.setTextColor(Color.WHITE)
-        fab.gravity = Gravity.CENTER
-        val bg = GradientDrawable()
-        bg.shape = GradientDrawable.OVAL
-        bg.setColor(Color.BLACK)
-        fab.background = bg
+        // tombol + biru
+        val fab = IconView(this, Ic.PLUS, Color.WHITE)
+        fab.setPadding(dp(18), dp(18), dp(18), dp(18))
+        fab.background = rounded(ACCENT_COLOR, 40f)
         fab.elevation = dp(6).toFloat()
         fab.setOnClickListener { showNewProject() }
-        val lp = FrameLayout.LayoutParams(dp(62), dp(62), Gravity.BOTTOM or Gravity.END)
-        lp.setMargins(0, 0, dp(22), dp(26))
+        val lp = FrameLayout.LayoutParams(dp(64), dp(64), Gravity.BOTTOM or Gravity.END)
+        lp.setMargins(0, 0, dp(18), dp(104))
         root.addView(fab, lp)
+
+        // navigasi bawah
+        val nav = LinearLayout(this)
+        nav.gravity = Gravity.CENTER
+        nav.orientation = LinearLayout.VERTICAL
+        nav.background = rounded(C_PANEL, 34f, C_BORDER, 1f)
+        nav.setPadding(0, dp(10), 0, dp(8))
+        nav.addView(IconView(this, Ic.HOME, ACCENT_COLOR), LinearLayout.LayoutParams(dp(30), dp(30)))
+        nav.addView(label("Beranda", 13f, ACCENT_COLOR))
+        val ul = View(this)
+        ul.setBackgroundColor(ACCENT_COLOR)
+        nav.addView(ul, LinearLayout.LayoutParams(dp(56), dp(2)).also { it.topMargin = dp(4) })
+        val nlp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        nlp.setMargins(dp(8), 0, dp(8), dp(10))
+        root.addView(nav, nlp)
 
         setContentView(root)
     }
@@ -89,9 +139,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         list.removeAllViews()
-        val metas = Store.list(this)
+        val all = Store.list(this)
+        val metas = if (query.isEmpty()) all else all.filter { it.name.contains(query, true) }
         if (metas.isEmpty()) {
-            val t = label("Belum ada proyek.\nKetuk tombol + untuk membuat proyek baru.", 15f, Color.parseColor("#555555"))
+            val msg = if (all.isEmpty()) "Belum ada proyek.\nKetuk tombol + untuk membuat proyek baru." else "Proyek tidak ditemukan."
+            val t = label(msg, 15f, C_DIM)
             t.gravity = Gravity.CENTER
             t.setPadding(dp(20), dp(80), dp(20), 0)
             list.addView(t, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -113,55 +165,83 @@ class MainActivity : AppCompatActivity() {
     private fun card(m: Store.Meta): View {
         val c = LinearLayout(this)
         c.orientation = LinearLayout.VERTICAL
-        c.setBackgroundColor(Color.parseColor("#F0F0F0"))
+        c.background = rounded(C_PANEL, 22f, Color.parseColor("#5A7BAE"), 1.5f)
+        c.setPadding(dp(8), dp(8), dp(8), dp(10))
+
+        val thumbBox = FrameLayout(this)
+        thumbBox.background = rounded(Color.parseColor("#808080"), 16f)
+        thumbBox.clipToOutline = true
+        thumbBox.outlineProvider = ViewOutlineProvider.BACKGROUND
         val iv = ImageView(this)
         iv.scaleType = ImageView.ScaleType.FIT_CENTER
-        iv.setPadding(dp(8), dp(8), dp(8), dp(8))
         if (m.thumb.exists()) iv.setImageBitmap(BitmapFactory.decodeFile(m.thumb.absolutePath))
-        c.addView(iv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
-        val name = label(m.name, 14f, Color.BLACK)
+        thumbBox.addView(iv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val more = IconView(this, Ic.MORE, Color.WHITE)
+        more.setPadding(dp(6), dp(6), dp(6), dp(6))
+        more.background = rounded(Color.parseColor("#CC1E2531"), 12f)
+        more.setOnClickListener { showOptions(m) }
+        val mlp = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END)
+        mlp.setMargins(0, dp(8), dp(8), 0)
+        thumbBox.addView(more, mlp)
+        c.addView(thumbBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(165)))
+
+        val foot = LinearLayout(this)
+        foot.gravity = Gravity.CENTER_VERTICAL
+        foot.setPadding(dp(4), dp(8), 0, 0)
+        val txt = LinearLayout(this)
+        txt.orientation = LinearLayout.VERTICAL
+        val name = label(m.name, 16f)
         name.setTypeface(null, Typeface.BOLD)
-        name.setPadding(dp(10), dp(4), dp(10), 0)
-        c.addView(name)
-        val sub = label("${m.w} × ${m.h}", 12f, Color.parseColor("#777777"))
-        sub.setPadding(dp(10), 0, dp(10), dp(8))
-        c.addView(sub)
-        c.setOnClickListener { openProject(m.id) }
+        name.maxLines = 1
+        name.ellipsize = android.text.TextUtils.TruncateAt.END
+        txt.addView(name)
+        txt.addView(label("${m.w} × ${m.h}", 12.5f, C_DIM))
+        foot.addView(txt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val play = IconView(this, Ic.PLAY, Color.WHITE)
+        play.setPadding(dp(9), dp(9), dp(9), dp(9))
+        play.background = rounded(Color.TRANSPARENT, 30f, C_BORDER, 1.5f)
+        play.setOnClickListener { openProject(m.id, true) }
+        foot.addView(play, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val dv = View(this)
+        dv.setBackgroundColor(C_BORDER)
+        foot.addView(dv, LinearLayout.LayoutParams(dp(1), dp(26)).also { it.setMargins(dp(6), 0, dp(6), 0) })
+        val edit = IconView(this, Ic.EDIT, Color.WHITE)
+        edit.setPadding(dp(9), dp(9), dp(9), dp(9))
+        edit.background = rounded(Color.TRANSPARENT, 30f, C_BORDER, 1.5f)
+        edit.setOnClickListener { openProject(m.id, false) }
+        foot.addView(edit, LinearLayout.LayoutParams(dp(38), dp(38)))
+        c.addView(foot)
+
+        c.setOnClickListener { openProject(m.id, false) }
         c.setOnLongClickListener { showOptions(m); true }
         return c
     }
 
-    private fun openProject(id: String) {
+    private fun openProject(id: String, play: Boolean = false) {
         val i = Intent(this, EditorActivity::class.java)
         i.putExtra("id", id)
+        i.putExtra("play", play)
         startActivity(i)
     }
 
     private fun showOptions(m: Store.Meta) {
-        AlertDialog.Builder(this).setTitle(m.name)
-            .setItems(arrayOf("Ganti nama", "Hapus")) { _, which ->
-                if (which == 0) rename(m) else confirmDelete(m)
-            }.show()
+        menuSheet(m.name, listOf("Ganti nama", "Hapus")) { which ->
+            if (which == 0) rename(m) else confirmDelete(m)
+        }
     }
 
     private fun rename(m: Store.Meta) {
-        val input = EditText(this)
-        input.inputType = InputType.TYPE_CLASS_TEXT
-        input.setText(m.name)
-        input.setSelection(input.text.length)
-        AlertDialog.Builder(this).setTitle("Ganti nama").setView(input)
-            .setPositiveButton("OK") { _, _ ->
-                val n = input.text.toString().trim()
-                if (n.isNotEmpty()) { Store.rename(this, m.id, n); refresh() }
-            }
-            .setNegativeButton("Batal", null).show()
+        inputSheet("Ganti nama", m.name, "Nama proyek", false) { t ->
+            val n = t.trim()
+            if (n.isNotEmpty()) { Store.rename(this, m.id, n); refresh() }
+        }
     }
 
     private fun confirmDelete(m: Store.Meta) {
-        AlertDialog.Builder(this).setTitle("Hapus proyek?")
-            .setMessage("\"${m.name}\" akan dihapus permanen.")
-            .setPositiveButton("Hapus") { _, _ -> Store.delete(this, m.id); refresh() }
-            .setNegativeButton("Batal", null).show()
+        confirmSheet("Hapus proyek?", "\"${m.name}\" akan dihapus permanen.", "Hapus") {
+            Store.delete(this, m.id)
+            refresh()
+        }
     }
 
     // ---------- proyek baru ----------
