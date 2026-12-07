@@ -26,3 +26,5 @@ Catatan: kode belum sempat dikompilasi di lingkungan ini (tidak ada Kotlin/Andro
    Syarat: layer yang digabung harus terlihat (mata terbuka). Shape/teks ikut digambar ke bitmap hasil gabungan (keyframe-nya hilang, seperti "Gabung shape"). Bisa di-undo.
 
 Catatan: seperti sebelumnya, kode belum dikompilasi di lingkungan ini; kirim pesan error dari GitHub Actions jika ada.
+
+12. Kisi-kisi: tombol "Kisi-kisi" di toolbar bawah (setelah Layer). Ketuk = garis bantu muncul di kanvas (awal 3 garis vertikal + 4 garis horizontal, dibagi rata) dan panel dengan 2 slider terbuka: Vertikal dan Horizontal (0-30 garis). Makin banyak garis, jarak makin rapat. "Selesai" menutup panel (garis tetap tampil saat memakai tool lain), "Matikan" menghilangkan garis. Ketuk tombol Kisi-kisi lagi untuk membuka/menutup panel. Hanya garis bantu: tidak tersimpan di proyek dan tidak ikut export foto/video.

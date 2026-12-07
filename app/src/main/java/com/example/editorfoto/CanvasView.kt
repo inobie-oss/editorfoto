@@ -127,6 +127,16 @@ class CanvasView(ctx: Context) : View(ctx) {
     private val ptFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ptStroke = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gridDark = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gridLight = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // kisi-kisi: garis bantu di atas kanvas (tidak ikut tersimpan / export)
+    var gridOn: Boolean = false
+        set(v) { field = v; invalidate() }
+    var gridV: Int = 3      // jumlah garis vertikal
+        set(v) { field = v.coerceIn(0, 30); invalidate() }
+    var gridH: Int = 4      // jumlah garis horizontal
+        set(v) { field = v.coerceIn(0, 30); invalidate() }
 
     private val layer: Layer get() = project.layers[project.active.coerceIn(0, project.layers.size - 1)]
 
@@ -146,6 +156,12 @@ class CanvasView(ctx: Context) : View(ctx) {
         edge.style = Paint.Style.STROKE
         edge.strokeWidth = 1f * d
         edge.color = Color.parseColor("#33FFFFFF")
+        gridDark.style = Paint.Style.STROKE
+        gridDark.strokeWidth = 3.2f * d
+        gridDark.color = Color.argb(90, 0, 0, 0)
+        gridLight.style = Paint.Style.STROKE
+        gridLight.strokeWidth = 1.3f * d
+        gridLight.color = Color.argb(220, 255, 255, 255)
     }
 
     private fun activeOk(): Boolean {
@@ -1209,6 +1225,20 @@ class CanvasView(ctx: Context) : View(ctx) {
         }
         c.restore()
         c.drawRect(dst, edge)
+
+        // kisi-kisi: garis dibagi rata, makin banyak garis makin rapat
+        if (gridOn) {
+            for (i in 1..gridV) {
+                val x = dst.left + dst.width() * i / (gridV + 1f)
+                c.drawLine(x, dst.top, x, dst.bottom, gridDark)
+                c.drawLine(x, dst.top, x, dst.bottom, gridLight)
+            }
+            for (i in 1..gridH) {
+                val y = dst.top + dst.height() * i / (gridH + 1f)
+                c.drawLine(dst.left, y, dst.right, y, gridDark)
+                c.drawLine(dst.left, y, dst.right, y, gridLight)
+            }
+        }
 
         // garis putus-putus seleksi (ikut bergeser saat dipindah)
         val fl = project.floating

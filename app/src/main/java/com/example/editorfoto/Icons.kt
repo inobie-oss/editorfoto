@@ -14,7 +14,7 @@ import kotlin.math.sin
 enum class Ic {
     BACK, UNDO, REDO, EXPORT, BRUSH, ERASER, SHAPE, TEXT, BUCKET, SELECT, LAYERS, ANIM,
     PLAY, PAUSE, DIAMOND, GEAR, PLUS, SEARCH, HOME, EDIT, MORE, DROPPER, TRASH, CHECK,
-    MOVE, INVERT, COPY, FOLDER, VECTOR, TRI_DOWN, TRI_RIGHT, CLOSE, CLOSEPATH, EYE, EYE_OFF, MERGE
+    MOVE, INVERT, COPY, FOLDER, VECTOR, TRI_DOWN, TRI_RIGHT, CLOSE, CLOSEPATH, EYE, EYE_OFF, MERGE, GRID
 }
 
 // Ikon digambar langsung dengan Canvas pada kotak 24 x 24, jadi tidak perlu file gambar.
@@ -170,6 +170,7 @@ class IconView(ctx: Context, var ic: Ic, var tint: Int = Color.WHITE) : View(ctx
                 c.drawCircle(12f, 12f, 3.2f, stroke)
                 s(c, "M 4.5 20 L 19.5 4")
             }
+            Ic.GRID -> s(c, "M 4.5 4.5 L 19.5 4.5 L 19.5 19.5 L 4.5 19.5 Z M 9.5 4.5 L 9.5 19.5 M 14.5 4.5 L 14.5 19.5 M 4.5 9.5 L 19.5 9.5 M 4.5 14.5 L 19.5 14.5")
             Ic.MERGE -> s(c, "M 4 4 L 14 4 L 14 14 L 4 14 Z M 10 10 L 20 10 L 20 20 L 10 20 Z")
         }
     }

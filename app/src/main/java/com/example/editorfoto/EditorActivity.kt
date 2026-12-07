@@ -39,15 +39,18 @@ class EditorActivity : AppCompatActivity() {
     private lateinit var optScroll: ScrollView
     private lateinit var opt: LinearLayout
     private lateinit var layerPanel: LinearLayout
+    private lateinit var gridPanel: LinearLayout
     private lateinit var timeline: LinearLayout
     private lateinit var frameBox: LinearLayout
     private lateinit var frameScroll: HorizontalScrollView
     private lateinit var playIcon: IconView
     private lateinit var frameLabel: TextView
     private var layerBtn: TabBtn? = null
+    private var gridBtn: TabBtn? = null
     private val toolButtons = HashMap<Tool, TabBtn>()
     private val cells = ArrayList<TextView>()
     private var layerOpen = false
+    private var gridPanelOpen = false
     private var playing = false
     private var photoSize = 1080
     private var videoSize = 1080
@@ -143,6 +146,13 @@ class EditorActivity : AppCompatActivity() {
         layerPanel.visibility = View.GONE
         overlay.addView(layerPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+        gridPanel = LinearLayout(this)
+        gridPanel.orientation = LinearLayout.VERTICAL
+        gridPanel.background = rounded(C_PANEL_A, 20f, C_BORDER, 1f)
+        gridPanel.setPadding(dp(12), dp(8), dp(12), dp(10))
+        gridPanel.visibility = View.GONE
+        overlay.addView(gridPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
         buildTimeline()
         timeline.visibility = View.GONE
         overlay.addView(timeline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(timelineDp)))
@@ -180,6 +190,10 @@ class EditorActivity : AppCompatActivity() {
         lb.box.setOnClickListener { toggleLayer() }
         layerBtn = lb
         addTab(lb)
+        val gb = tabBtn(Ic.GRID, "Kisi-kisi")
+        gb.box.setOnClickListener { toggleGrid() }
+        gridBtn = gb
+        addTab(gb)
         toolBtn(Tool.ANIM, Ic.ANIM, "Animasi")
         toolScroll.addView(toolRow)
         val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -232,8 +246,10 @@ class EditorActivity : AppCompatActivity() {
         stopPlay()
         cv.tool = t
         layerOpen = false
+        gridPanelOpen = false
         for ((tool, btn) in toolButtons) btn.style(tool == t)
         layerBtn?.style(false)
+        gridBtn?.style(cv.gridOn)
         val anim = t == Tool.ANIM
         timeline.visibility = if (anim) View.VISIBLE else View.GONE
         // hanya timeline yang menggeser kanvas; panel lain menumpuk di atasnya
@@ -251,7 +267,25 @@ class EditorActivity : AppCompatActivity() {
     private fun toggleLayer() {
         if (cv.tool == Tool.ANIM) applyTool(Tool.SELECT)
         layerOpen = !layerOpen
+        if (layerOpen) gridPanelOpen = false
         layerBtn?.style(layerOpen)
+        refreshPanels()
+    }
+
+    // tombol Kisi-kisi: pertama kali = garis muncul di kanvas + panel slider; berikutnya buka/tutup panel
+    private fun toggleGrid() {
+        if (cv.tool == Tool.ANIM) applyTool(Tool.SELECT)
+        if (!cv.gridOn) {
+            cv.gridOn = true
+            gridPanelOpen = true
+        } else {
+            gridPanelOpen = !gridPanelOpen
+        }
+        if (gridPanelOpen) {
+            layerOpen = false
+            layerBtn?.style(false)
+        }
+        gridBtn?.style(cv.gridOn)
         refreshPanels()
     }
 
@@ -264,9 +298,11 @@ class EditorActivity : AppCompatActivity() {
         val anim = cv.tool == Tool.ANIM
         val fl = cv.hasFloat()
         val showLayers = layerOpen && !fl
+        val showGrid = gridPanelOpen && cv.gridOn && !showLayers && !fl
         layerPanel.visibility = if (showLayers) View.VISIBLE else View.GONE
-        optScroll.visibility = if (showLayers || (anim && !fl)) View.GONE else View.VISIBLE
-        if (showLayers) buildLayerPanel() else if (!anim || fl) buildOptions()
+        gridPanel.visibility = if (showGrid) View.VISIBLE else View.GONE
+        optScroll.visibility = if (showLayers || showGrid || (anim && !fl)) View.GONE else View.VISIBLE
+        if (showLayers) buildLayerPanel() else if (showGrid) buildGridPanel() else if (!anim || fl) buildOptions()
         refreshHistory()
     }
 
@@ -534,6 +570,30 @@ class EditorActivity : AppCompatActivity() {
         inputSheet("Teks", initial, "Ketik teks", true) { t ->
             if (t.isNotBlank()) onOk(t)
         }
+    }
+
+    // ---------- panel kisi-kisi ----------
+    private fun buildGridPanel() {
+        gridPanel.removeAllViews()
+        val head = hbox()
+        head.addView(label("Kisi-kisi", 16f).also { it.setTypeface(null, Typeface.BOLD) })
+        val chips = hbox()
+        chips.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        addChip(chips, actionBtn(Ic.CLOSE, "Matikan") {
+            cv.gridOn = false
+            gridPanelOpen = false
+            gridBtn?.style(false)
+            refreshPanels()
+        })
+        addChip(chips, actionBtn(Ic.CHECK, "Selesai") {
+            gridPanelOpen = false
+            refreshPanels()
+        })
+        head.addView(chips, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        gridPanel.addView(head)
+        gridPanel.addView(slider("Vertikal", 0, 30, cv.gridV, "", {}, { v -> cv.gridV = v }))
+        gridPanel.addView(slider("Horizontal", 0, 30, cv.gridH, "", {}, { v -> cv.gridH = v }))
+        gridPanel.addView(hint("Makin banyak garis, jaraknya makin rapat. Kisi-kisi hanya garis bantu, tidak ikut ter-export"))
     }
 
     // ---------- panel layer ----------
