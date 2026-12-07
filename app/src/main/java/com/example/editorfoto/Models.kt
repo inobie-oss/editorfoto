@@ -14,7 +14,8 @@ enum class Tool { BRUSH, ERASER, SHAPE, TEXT, FILL, SELECT, ANIM, VECTOR }
 enum class OType { RECT, CIRCLE, LINE, TEXT }
 
 // keyframe satu objek: posisi, ukuran, ukuran huruf
-data class KF(val cx: Float, val cy: Float, val w: Float, val h: Float, val ts: Float)
+// nv = nilai angka teks pada keyframe ini (NaN = teks bukan angka, tidak ikut dianimasikan)
+data class KF(val cx: Float, val cy: Float, val w: Float, val h: Float, val ts: Float, val nv: Float = Float.NaN)
 
 class Obj(
     val type: OType,
@@ -34,7 +35,9 @@ class Obj(
 ) {
     fun dup() = Obj(type, cx, cy, w, h, fill, stroke, strokeW, shadow, flip, text, textSize, bold, italic, corner, TreeMap<Int, KF>(kf), font)
     fun assign(s: Obj) { cx = s.cx; cy = s.cy; w = s.w; h = s.h; textSize = s.textSize }
-    fun snapKF() = KF(cx, cy, w, h, textSize)
+    // teks yang isinya hanya bilangan bulat (mis. "1") bisa diubah slider Angka dan dianimasikan berhitung
+    fun isNumber(): Boolean = type == OType.TEXT && NUM_RE.matches(text.trim())
+    fun snapKF() = KF(cx, cy, w, h, textSize, if (isNumber()) text.trim().toFloat() else Float.NaN)
 
     // dipakai saat layer dipindah / dibesarkan: ubah posisi + ukuran objek dan semua keyframe-nya
     fun xf(sx: Float, sy: Float, tx: Float, ty: Float) {
@@ -45,10 +48,13 @@ class Obj(
         val old = ArrayList<Pair<Int, KF>>()
         for ((f, v) in kf) old.add(f to v)
         for ((f, v) in old) {
-            kf[f] = KF(v.cx * sx + tx, v.cy * sy + ty, v.w * sx, v.h * sy, max(8f, v.ts * k))
+            kf[f] = KF(v.cx * sx + tx, v.cy * sy + ty, v.w * sx, v.h * sy, max(8f, v.ts * k), v.nv)
         }
     }
-    fun useKF(k: KF) { cx = k.cx; cy = k.cy; w = k.w; h = k.h; textSize = k.ts }
+    fun useKF(k: KF) {
+        cx = k.cx; cy = k.cy; w = k.w; h = k.h; textSize = k.ts
+        if (!k.nv.isNaN() && isNumber()) text = Math.round(k.nv).toString()
+    }
 
     // keadaan objek pada frame f (interpolasi linear antar keyframe)
     fun at(f: Int): Obj {
@@ -66,12 +72,17 @@ class Obj(
             KF(
                 a.cx + (b.cx - a.cx) * t, a.cy + (b.cy - a.cy) * t,
                 a.w + (b.w - a.w) * t, a.h + (b.h - a.h) * t,
-                a.ts + (b.ts - a.ts) * t
+                a.ts + (b.ts - a.ts) * t,
+                if (a.nv.isNaN() || b.nv.isNaN()) a.nv else a.nv + (b.nv - a.nv) * t
             )
         }
         val c = dup()
         c.useKF(k)
         return c
+    }
+
+    companion object {
+        val NUM_RE = Regex("-?[0-9]{1,9}")
     }
 }
 
@@ -563,6 +574,7 @@ object Store {
             kj.put("f", f)
             kj.put("cx", k.cx.toDouble()); kj.put("cy", k.cy.toDouble())
             kj.put("w", k.w.toDouble()); kj.put("h", k.h.toDouble()); kj.put("ts", k.ts.toDouble())
+            if (!k.nv.isNaN()) kj.put("nv", k.nv.toDouble())
             ka.put(kj)
         }
         j.put("kf", ka)
@@ -586,7 +598,8 @@ object Store {
             val k = ka.getJSONObject(i)
             o.kf[k.getInt("f")] = KF(
                 k.getDouble("cx").toFloat(), k.getDouble("cy").toFloat(),
-                k.getDouble("w").toFloat(), k.getDouble("h").toFloat(), k.getDouble("ts").toFloat()
+                k.getDouble("w").toFloat(), k.getDouble("h").toFloat(), k.getDouble("ts").toFloat(),
+                if (k.has("nv")) k.getDouble("nv").toFloat() else Float.NaN
             )
         }
         return o

@@ -1027,6 +1027,33 @@ class CanvasView(ctx: Context) : View(ctx) {
         return true
     }
 
+    // slider Angka: ubah isi teks angka yang dipilih. Kalau objek sudah punya keyframe,
+    // nilainya langsung disimpan sebagai keyframe di frame ini (frame jadi biru)
+    fun setSelectedNumber(v: Int) {
+        val o = selected ?: return
+        if (!o.isNumber()) return
+        o.text = v.toString()
+        if (o.kf.isNotEmpty()) o.kf[currentFrame] = o.snapKF()
+        dirty = true
+        invalidate()
+    }
+
+    // pindahkan keyframe objek terpilih dari frame "from" ke frame "to" (isi keyframe tetap sama)
+    fun moveKeyframe(from: Int, to: Int): Boolean {
+        val o = selected ?: return false
+        if (from == to || to !in 1..max(1, project.frames)) return false
+        if (!o.kf.containsKey(from)) return false
+        if (o.kf.containsKey(to)) {
+            onMessage?.invoke("Frame $to sudah punya keyframe")
+            return false
+        }
+        pushUndo()
+        val k = o.kf.remove(from) ?: return false
+        o.kf[to] = k
+        setFrame(to)
+        return true
+    }
+
     private fun commitGeom(o: Obj) {
         if (o.kf.containsKey(currentFrame)) {
             o.kf[currentFrame] = o.snapKF()
@@ -1537,17 +1564,18 @@ class CanvasView(ctx: Context) : View(ctx) {
                     o.textSize = max(10f, so.textSize * f)
                     o.cx = ax + (so.cx - ax) * f
                     o.cy = ay + (so.cy - ay) * f
+                } else if (h == G.TL) {
+                    // bulatan atas: hanya meninggikan / memendekkan, lebar tetap, sisi bawah tetap
+                    val bottom = r.bottom
+                    val top = min(ty, bottom - 20f)
+                    o.cy = (top + bottom) / 2
+                    o.h = bottom - top
                 } else {
-                    val l = min(tx, ax)
-                    val rr = max(tx, ax)
-                    val t = min(ty, ay)
-                    val b = max(ty, ay)
-                    if (rr - l >= 40f && b - t >= 40f) {
-                        o.cx = (l + rr) / 2
-                        o.cy = (t + b) / 2
-                        o.w = rr - l
-                        o.h = b - t
-                    }
+                    // bulatan bawah: hanya melebarkan / menyempitkan, tinggi tetap, sisi kiri tetap
+                    val left = r.left
+                    val right = max(tx, left + 20f)
+                    o.cx = (left + right) / 2
+                    o.w = right - left
                 }
             }
             else -> {}

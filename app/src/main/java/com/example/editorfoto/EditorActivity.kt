@@ -52,6 +52,17 @@ class EditorActivity : AppCompatActivity() {
     private var layerOpen = false
     private var gridPanelOpen = false
     private var playing = false
+    private lateinit var numRow: LinearLayout     // slider Angka di panel animasi
+    private lateinit var numTv: TextView
+    private lateinit var numSb: android.widget.SeekBar
+    private var numRowOn = false
+    private var numDragging = false
+    private var numLo = 0
+    private var dragFrom = -1      // keyframe yang sedang diseret (-1 = tidak ada)
+    private var dragTo = -1
+    private var dragRawX = 0f
+    private var pressX = 0f
+    private var pressRun: Runnable? = null
     private var photoSize = 1080
     private var videoSize = 1080
     private val handler = Handler(Looper.getMainLooper())
@@ -254,7 +265,7 @@ class EditorActivity : AppCompatActivity() {
         timeline.visibility = if (anim) View.VISIBLE else View.GONE
         // hanya timeline yang menggeser kanvas; panel lain menumpuk di atasnya
         val lp = cv.layoutParams as FrameLayout.LayoutParams
-        lp.bottomMargin = if (anim) dp(timelineDp + 8) else 0
+        lp.bottomMargin = if (anim) dp(timelineDp + 8) + (if (numRowOn) dp(44) else 0) else 0
         cv.layoutParams = lp
         if (anim) {
             buildFrames()
@@ -303,6 +314,7 @@ class EditorActivity : AppCompatActivity() {
         gridPanel.visibility = if (showGrid) View.VISIBLE else View.GONE
         optScroll.visibility = if (showLayers || showGrid || (anim && !fl)) View.GONE else View.VISIBLE
         if (showLayers) buildLayerPanel() else if (showGrid) buildGridPanel() else if (!anim || fl) buildOptions()
+        syncNumRow()
         refreshHistory()
     }
 
@@ -323,7 +335,7 @@ class EditorActivity : AppCompatActivity() {
         if (cv.hasFloat()) {
             buildFloatPanel()
         } else if (objTool && sel != null) {
-            lp.height = dp(215)
+            lp.height = if (sel.isNumber()) dp(250) else dp(215)
             buildObjectPanel(sel)
         } else {
             when (cv.tool) {
@@ -456,6 +468,12 @@ class EditorActivity : AppCompatActivity() {
 
     private fun buildObjectPanel(o: Obj) {
         if (o.type == OType.TEXT) {
+            if (o.isNumber()) {
+                // slider Angka: geser untuk menaikkan / menurunkan nilai angka di kanvas
+                val v = o.text.trim().toInt()
+                val r = numRange(v)
+                opt.addView(slider("Angka", r.first, r.second, v, "", { cv.pushUndo() }, { n -> cv.setSelectedNumber(n) }))
+            }
             opt.addView(labeled("Warna", palette(false, o.fill, { pickInto(false) { c -> cv.editSelected(true) { it.fill = c } } }) { c -> cv.editSelected(true) { it.fill = c } }))
             opt.addView(labeled("Outline", palette(true, o.stroke, { pickInto(false) { c -> cv.editSelected(true) { it.stroke = c } } }) { c -> cv.editSelected(true) { it.stroke = c } }))
             opt.addView(slider("Tebal outline", 1, 40, o.strokeW.toInt().coerceIn(1, 40), " px",
@@ -475,7 +493,13 @@ class EditorActivity : AppCompatActivity() {
             addChip(r1, i)
             addChip(r1, shadowChip(o))
             addChip(r1, chip("Edit teks", false) { _ ->
-                showTextDialog(o.text) { t -> cv.editSelected(true) { it.text = t } }
+                showTextDialog(o.text) { t ->
+                    cv.editSelected(true) { it.text = t }
+                    // teks angka yang sudah beranimasi: nilai baru disimpan ke keyframe frame ini
+                    val ns = cv.selected
+                    if (ns != null && ns.isNumber()) cv.setSelectedNumber(ns.text.trim().toInt())
+                    buildOptions()
+                }
             })
             opt.addView(r1)
             val rf = hbox()
@@ -728,6 +752,35 @@ class EditorActivity : AppCompatActivity() {
         addChip(controls, ev)
         timeline.addView(controls)
 
+        // slider Angka: muncul di panel animasi kalau yang dipilih teks berisi angka
+        numRow = LinearLayout(this)
+        numRow.gravity = Gravity.CENTER_VERTICAL
+        numRow.visibility = View.GONE
+        numTv = label("Angka", 12.5f)
+        numSb = android.widget.SeekBar(this)
+        numSb.progressTintList = android.content.res.ColorStateList.valueOf(ACCENT_COLOR)
+        numSb.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3A4254"))
+        numSb.thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        numSb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val v = p + numLo
+                numTv.text = "Angka • $v"
+                cv.setSelectedNumber(v)
+                refreshFrames(false)
+            }
+            override fun onStartTrackingTouch(s: android.widget.SeekBar?) {
+                numDragging = true
+                cv.pushUndo()
+            }
+            override fun onStopTrackingTouch(s: android.widget.SeekBar?) { numDragging = false }
+        })
+        numRow.addView(numTv, LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT))
+        numRow.addView(numSb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val nlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        nlp.topMargin = dp(6)
+        timeline.addView(numRow, nlp)
+
         val second = LinearLayout(this)
         second.gravity = Gravity.CENTER_VERTICAL
         frameScroll = HorizontalScrollView(this)
@@ -765,6 +818,8 @@ class EditorActivity : AppCompatActivity() {
                 cv.setFrame(f)
                 refreshFrames(false)
             }
+            // tekan lama frame biru lalu seret ke frame lain = pindahkan keyframe
+            c.setOnTouchListener { v, ev -> cellTouch(v, f, ev) }
             val lp = LinearLayout.LayoutParams(dp(46), dp(50))
             lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             frameBox.addView(c, lp)
@@ -772,21 +827,149 @@ class EditorActivity : AppCompatActivity() {
         }
     }
 
+    // rentang slider Angka: 0..100 (atau kelipatan 100 kalau angkanya lebih besar), negatif = simetris
+    private fun numRange(v: Int): Pair<Int, Int> {
+        val hi = max(100, ((Math.abs(v) + 99) / 100) * 100)
+        return Pair(if (v < 0) -hi else 0, hi)
+    }
+
+    // tampilkan / sembunyikan slider Angka di panel animasi, dan samakan nilainya dengan angka terpilih
+    private fun syncNumRow() {
+        val sel = cv.selected
+        val want = cv.tool == Tool.ANIM && sel != null && sel.isNumber()
+        if (want != numRowOn) {
+            numRowOn = want
+            numRow.visibility = if (want) View.VISIBLE else View.GONE
+            val extra = if (want) dp(44) else 0
+            val tl = timeline.layoutParams
+            tl.height = dp(timelineDp) + extra
+            timeline.layoutParams = tl
+            val clp = cv.layoutParams as FrameLayout.LayoutParams
+            clp.bottomMargin = if (cv.tool == Tool.ANIM) dp(timelineDp + 8) + extra else 0
+            cv.layoutParams = clp
+        }
+        if (want && sel != null && !numDragging) {
+            val v = sel.text.trim().toInt()
+            val r = numRange(v)
+            numLo = r.first
+            numSb.max = r.second - r.first
+            numSb.progress = v - r.first
+            numTv.text = "Angka • $v"
+        }
+    }
+
+    private fun cancelPress() {
+        pressRun?.let { handler.removeCallbacks(it) }
+        pressRun = null
+    }
+
+    private fun cellTouch(v: View, f: Int, ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                cancelPress()
+                if (!playing && cv.selectedKeys().contains(f)) {
+                    pressX = ev.rawX
+                    val r = Runnable {
+                        pressRun = null
+                        dragFrom = f
+                        dragTo = f
+                        dragRawX = pressX
+                        v.parent.requestDisallowInterceptTouchEvent(true)
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        refreshFrames(false)
+                        handler.post(edgeScroll)
+                    }
+                    pressRun = r
+                    handler.postDelayed(r, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragFrom >= 0) {
+                    dragRawX = ev.rawX
+                    updateDragTarget()
+                    return true
+                }
+                if (pressRun != null && Math.abs(ev.rawX - pressX) > dp(10)) cancelPress()
+                return false
+            }
+            MotionEvent.ACTION_UP -> {
+                cancelPress()
+                if (dragFrom >= 0) {
+                    v.isPressed = false
+                    finishDrag(true)
+                    return true
+                }
+                return false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cancelPress()
+                if (dragFrom >= 0) finishDrag(false)
+                return false
+            }
+        }
+        return false
+    }
+
+    // frame di bawah jari saat menyeret
+    private fun updateDragTarget() {
+        val loc = IntArray(2)
+        frameBox.getLocationOnScreen(loc)
+        val idx = ((dragRawX - loc[0]) / dp(50)).toInt()
+        val to = (idx + 1).coerceIn(1, max(1, project.frames))
+        if (to != dragTo) {
+            dragTo = to
+            refreshFrames(false)
+        }
+    }
+
+    // jari dekat tepi daftar frame: daftar ikut bergeser supaya bisa menyeret jauh
+    private val edgeScroll = object : Runnable {
+        override fun run() {
+            if (dragFrom < 0) return
+            val loc = IntArray(2)
+            frameScroll.getLocationOnScreen(loc)
+            val edge = dp(44)
+            val dir = if (dragRawX < loc[0] + edge) -1 else if (dragRawX > loc[0] + frameScroll.width - edge) 1 else 0
+            if (dir != 0) {
+                frameScroll.scrollBy(dir * dp(14), 0)
+                updateDragTarget()
+            }
+            handler.postDelayed(this, 30)
+        }
+    }
+
+    private fun finishDrag(apply: Boolean) {
+        val from = dragFrom
+        val to = dragTo
+        dragFrom = -1
+        dragTo = -1
+        handler.removeCallbacks(edgeScroll)
+        if (apply && to != from) cv.moveKeyframe(from, to)
+        refreshFrames(false)
+    }
+
     // frame berwarna biru = keyframe milik objek yang sedang dipilih
     private fun refreshFrames(scroll: Boolean) {
+        syncNumRow()
         val cur = cv.currentFrame
         val keys = cv.selectedKeys()
+        val dragging = dragFrom >= 0
         for ((i, c) in cells.withIndex()) {
             val f = i + 1
             val key = keys.contains(f)
             val isCur = f == cur
+            val isTarget = dragging && f == dragTo
             c.background = rounded(
-                if (key) ACCENT_COLOR else C_PANEL2, 12f,
-                if (isCur) Color.WHITE else C_BORDER, if (isCur) 2f else 1f
+                if (key || isTarget) ACCENT_COLOR else C_PANEL2, 12f,
+                if (isTarget) Color.parseColor("#FFD54F") else if (isCur) Color.WHITE else C_BORDER,
+                if (isTarget) 3f else if (isCur) 2f else 1f
             )
+            c.alpha = if (dragging && f == dragFrom) 0.4f else 1f
             c.setTextColor(Color.WHITE)
         }
-        frameLabel.text = "frame ${project.frames}  |  fps ${project.fps}\nposisi $cur"
+        frameLabel.text = if (dragging) "memindah keyframe $dragFrom → $dragTo"
+        else "frame ${project.frames}  |  fps ${project.fps}\nposisi $cur"
         if (scroll) frameScroll.scrollTo(max(0, (cur - 1) * dp(50) - frameScroll.width / 2 + dp(25)), 0)
     }
 
