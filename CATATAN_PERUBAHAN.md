@@ -11,3 +11,5 @@ Tampilan: tema gelap, panel membulat, ikon digambar lewat Canvas (Icons.kt), lay
 6. Layer: Tambah (Layer/Folder), Duplikat, Pindahkan (handle, ikut isi layer), Hapus. Folder: segitiga buka/tutup, seret ≡ ke kanan untuk masuk folder, ke kiri untuk keluar. Memindahkan folder memindahkan semua isinya.
 
 Catatan: kode belum sempat dikompilasi di lingkungan ini (tidak ada Kotlin/Android SDK). Build lewat GitHub Actions yang sudah ada; kirim pesan error jika ada.
+
+7. Gabungkan shape: tombol "Gabungkan shape" (tool Shape) dan "Gabung" (panel shape terpilih) menjadikan semua shape/teks di layer aktif satu gambar. Setelah itu Hapus > Warna > Pick warna > Hapus hanya menghapus warna yang dipilih (mis. lingkaran biru), persegi merah tetap. Bisa di-undo. Keyframe shape yang digabung hilang.

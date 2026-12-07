@@ -444,6 +444,20 @@ class CanvasView(ctx: Context) : View(ctx) {
         return true
     }
 
+    // tombol "Gabung": semua shape/teks di layer aktif dijadikan satu gambar (bitmap) di layer itu
+    fun mergeShapes() {
+        if (!activeOk()) return
+        commitFloat()
+        if (layer.objs.isEmpty()) {
+            onMessage?.invoke("Tidak ada shape / teks di layer ini")
+            return
+        }
+        pushUndo()
+        flattenObjs(layer)
+        invalidate()
+        onLayersChanged?.invoke()
+    }
+
     // ---------- pindahkan / besarkan layer atau folder ----------
     private fun contentBounds(b: Bitmap): Rect? {
         val w = b.width

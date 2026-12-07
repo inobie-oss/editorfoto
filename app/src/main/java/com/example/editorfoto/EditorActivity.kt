@@ -300,6 +300,9 @@ class EditorActivity : AppCompatActivity() {
                 Tool.SHAPE -> {
                     opt.addView(hint("Seret di kanvas untuk membuat shape, atau ketuk untuk ukuran standar"))
                     opt.addView(palette(false, cv.color) { cv.color = it })
+                    val rm = hbox()
+                    addChip(rm, chip("Gabungkan shape", false) { _ -> cv.mergeShapes() })
+                    opt.addView(rm)
                 }
                 Tool.TEXT -> {
                     opt.addView(hint("Ketuk kanvas untuk menambah teks"))
@@ -366,7 +369,7 @@ class EditorActivity : AppCompatActivity() {
             opt.addView(slider("Penghapus", 1, 200, cv.eraserSize.toInt(), " px", {}, { cv.eraserSize = it.toFloat() }))
             return
         }
-        opt.addView(hint("Pick warna di kanvas, lalu Hapus. Shape digabung ke layer saat dihapus"))
+        opt.addView(hint("Pick warna di kanvas, lalu Hapus. Shape di layer otomatis digabung (atau tekan Gabung di tool Shape)"))
         val r = hbox()
         val sw = TextView(this)
         val ec = cv.eraseColor
@@ -449,6 +452,7 @@ class EditorActivity : AppCompatActivity() {
         }
         val r2 = hbox()
         addChip(r2, chip("Hapus", false) { _ -> cv.deleteSelected() })
+        addChip(r2, chip("Gabung", false) { _ -> cv.mergeShapes() })
         addChip(r2, chip("Selesai", true) { _ -> cv.deselect() })
         opt.addView(r2)
     }
